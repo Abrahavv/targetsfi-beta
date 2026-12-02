@@ -1,0 +1,587 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --dark-bg: #090B0F;
+  --dark-card: #0E1116;
+  --dark-card-hover: #151922;
+  --border-hairline: rgba(255, 255, 255, 0.07);
+
+  /* ── Accent / Blue ── */
+  --accent: #2563eb;
+  --accent-light: #38bdf8;
+  --accent-glow: rgba(37, 99, 235, 0.35);
+  --accent-subtle: rgba(37, 99, 235, 0.1);
+
+  /* ── Text (WCAG >= 4.5:1) ── */
+  --text: #F8FAFC;
+  --text-secondary: #94A3B8;
+  --muted: #94A3B8;
+
+  /* ── Semantic (aliased to palette) ── */
+  --success: #00EB9D;
+  --success-glow: rgba(0, 235, 157, 0.3);
+  --danger: #EB3434;
+  --danger-glow: rgba(235, 52, 52, 0.3);
+  --warning: #FACC00;
+  --warning-glow: rgba(250, 204, 0, 0.3);
+
+  /* ══════════════════════════════════
+     PALETA DE COLORES CENTRALIZADA
+     ══════════════════════════════════ */
+
+  /* BLANCO – textos principales */
+  --color-white: #f0f0f5;
+  --color-white-60: rgba(255, 255, 255, 0.6);
+  --color-white-30: rgba(255, 255, 255, 0.3);
+
+  /* AZUL – acciones primarias, botones CTA */
+  --color-blue: #2563eb;
+  --color-blue-lt: #3b82f6;
+  --color-blue-glow: rgba(37, 99, 235, 0.3);
+  --color-blue-sub: rgba(37, 99, 235, 0.08);
+
+  /* CYAN – info, highlights, links, acento secundario */
+  --color-cyan: #00C0FF;
+  --color-cyan-dim: rgba(0, 192, 255, 0.6);
+  --color-cyan-glow: rgba(0, 192, 255, 0.3);
+  --color-cyan-sub: rgba(0, 192, 255, 0.08);
+
+  /* AMARILLO – advertencia, breakeven */
+  --color-yellow: #FACC00;
+  --color-yellow-glow: rgba(250, 204, 0, 0.3);
+  --color-yellow-sub: rgba(250, 204, 0, 0.08);
+
+  /* NARANJA – riesgo alto */
+  --color-orange: #FA8500;
+  --color-orange-glow: rgba(250, 133, 0, 0.3);
+
+  /* ROJO – peligro, pérdida, eliminar */
+  --color-red: #EB3434;
+  --color-red-dim: rgba(235, 52, 52, 0.6);
+  --color-red-glow: rgba(235, 52, 52, 0.3);
+  --color-red-sub: rgba(235, 52, 52, 0.08);
+
+  /* VERDE – éxito, ganancia, win */
+  --color-green: #00EB9D;
+  --color-green-dim: rgba(0, 235, 157, 0.6);
+  --color-green-glow: rgba(0, 235, 157, 0.3);
+  --color-green-sub: rgba(0, 235, 157, 0.08);
+
+  --radius: 16px;
+  --radius-sm: 10px;
+  --radius-xs: 6px;
+  --gap: 16px;
+  --font-main: 'Inter', system-ui, -apple-system, sans-serif;
+  --font-heading: 'Space Grotesk', 'Inter', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  --glass-bg: rgba(255, 255, 255, 0.03);
+  --glass-border: rgba(255, 255, 255, 0.08);
+  --shadow-card: 0 8px 32px rgba(0, 0, 0, 0.5);
+  --shadow-elevated: 0 16px 64px rgba(0, 0, 0, 0.8);
+  --transition-smooth: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+img,
+svg,
+video,
+canvas,
+audio,
+iframe,
+embed,
+object {
+  display: block;
+  max-width: 100%;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+}
+
+body {
+  font-family: var(--font-main);
+  min-height: 100vh;
+  background-color: var(--dark-bg);
+  color: var(--text);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  line-height: 1.55;
+  letter-spacing: -0.01em;
+}
+
+h1, h2, h3 {
+  font-family: var(--font-heading);
+}
+
+.font-mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+button,
+a,
+select,
+[role="button"] {
+  cursor: pointer;
+}
+
+:focus-visible {
+  outline: 2px solid #38bdf8;
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* ═══════════════════════════════
+   Premium Scrollbar
+   ═══════════════════════════════ */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 10px;
+  transition: background 0.2s;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.15);
+}
+
+/* Firefox scrollbar */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.08) transparent;
+}
+
+/* ═══════════════════════════════
+   Selection Highlight
+   ═══════════════════════════════ */
+::selection {
+  background: var(--accent);
+  color: #fff;
+}
+
+/* ═══════════════════════════════
+   Sidebar Premium
+   ═══════════════════════════════ */
+aside {
+  background-color: var(--dark-card);
+}
+
+aside .logo-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+aside .logo-row img {
+  width: 32px !important;
+  height: 32px !important;
+}
+
+aside h1 {
+  font-size: 1.125rem !important;
+  color: var(--text);
+  letter-spacing: -0.02em;
+}
+
+/* ═══════════════════════════════
+   Menu Items — Glass Effect
+   ═══════════════════════════════ */
+.menu-item img {
+  width: 22px !important;
+  height: 22px !important;
+  opacity: 0.7;
+}
+
+.menu-item:hover img {
+  opacity: 1;
+}
+
+.menu-item.active {
+  color: #fff !important;
+}
+
+.menu-item.active img {
+  opacity: 1;
+}
+
+/* ═══════════════════════════════
+   Helper Classes
+   ═══════════════════════════════ */
+.muted {
+  color: var(--muted);
+}
+
+.positive {
+  color: var(--color-green);
+  font-weight: 700;
+}
+
+.negative {
+  color: var(--color-red);
+  font-weight: 700;
+}
+
+/* ═══════════════════════════════
+   Utilidades de Color Centralizadas
+   ═══════════════════════════════ */
+
+/* Texto */
+.text-c-white {
+  color: var(--color-white);
+}
+
+.text-c-blue {
+  color: var(--color-blue);
+}
+
+.text-c-cyan {
+  color: var(--color-cyan);
+}
+
+.text-c-yellow {
+  color: var(--color-yellow);
+}
+
+.text-c-orange {
+  color: var(--color-orange);
+}
+
+.text-c-red {
+  color: var(--color-red);
+}
+
+.text-c-green {
+  color: var(--color-green);
+}
+
+/* Alias semánticos (backward compat) */
+.text-brand-success {
+  color: var(--color-green) !important;
+}
+
+.text-brand-danger {
+  color: var(--color-red) !important;
+}
+
+.text-accent {
+  color: var(--color-green) !important;
+}
+
+/* Fondos sutiles */
+.bg-c-blue-sub {
+  background: var(--color-blue-sub);
+}
+
+.bg-c-cyan-sub {
+  background: var(--color-green-sub);
+}
+
+.bg-c-green-sub {
+  background: var(--color-green-sub);
+}
+
+.bg-c-red-sub {
+  background: var(--color-red-sub);
+}
+
+.bg-c-yellow-sub {
+  background: var(--color-yellow-sub);
+}
+
+/* Bordes de acento izquierdo (barras indicadoras) */
+.border-l-green {
+  border-left: 3px solid var(--color-green);
+}
+
+.border-l-red {
+  border-left: 3px solid var(--color-red);
+}
+
+.border-l-cyan {
+  border-left: 3px solid var(--color-cyan);
+}
+
+.border-l-blue {
+  border-left: 3px solid var(--color-blue);
+}
+
+/* ═══════════════════════════════
+   Focus — Premium Accessibility
+   ═══════════════════════════════ */
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+select:focus-visible {
+  outline: 2px solid var(--accent-light);
+  outline-offset: 2px;
+  border-radius: var(--radius-xs);
+}
+
+a:focus:not(:focus-visible),
+button:focus:not(:focus-visible) {
+  outline: none;
+}
+
+/* ═══════════════════════════════
+   Image scaling override
+   ═══════════════════════════════ */
+img {
+  max-width: 100%;
+  height: auto;
+}
+
+/* ═══════════════════════════════
+   Premium Card Styles
+   ═══════════════════════════════ */
+.card,
+.bg-dark-card,
+[class*="bg-dark-card"] {
+  border-radius: var(--radius);
+  background: linear-gradient(145deg, rgba(30, 30, 35, 0.6), rgba(20, 20, 25, 0.4));
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--shadow-card);
+  backdrop-filter: blur(12px);
+}
+
+/* ═══════════════════════════════
+   Global Animations
+   ═══════════════════════════════ */
+@keyframes fadeInUp {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+@keyframes pulseGlow {
+
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 var(--accent-glow);
+  }
+
+  50% {
+    box-shadow: 0 0 0 8px transparent;
+  }
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+.animate-fade-in {
+  animation: fadeIn 0.3s ease-out forwards;
+}
+
+.animate-fade-in-up {
+  animation: fadeInUp 0.4s var(--transition-smooth) forwards;
+}
+
+.animate-slide-in {
+  animation: slideInRight 0.3s var(--transition-smooth) forwards;
+}
+
+/* ═══════════════════════════════
+   Premium Input Styles
+   ═══════════════════════════════ */
+input[type="number"],
+input[type="text"],
+select {
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+input[type="number"]:focus,
+input[type="text"]:focus,
+select:focus {
+  border-color: var(--accent-light) !important;
+  box-shadow: 0 0 0 3px var(--accent-subtle);
+}
+
+/* Remove number input spinner for cleaner look */
+input[type="number"]::-webkit-outer-spin-button,
+input[type="number"]::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+input[type="number"] {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
+/* ═══════════════════════════════
+   Premium Button Polish
+   ═══════════════════════════════ */
+button {
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.bg-blue-600 {
+  background: linear-gradient(135deg, var(--color-blue) 0%, var(--color-blue-lt) 100%) !important;
+  box-shadow: 0 4px 16px var(--color-blue-glow);
+}
+
+.bg-blue-600:hover {
+  background: linear-gradient(135deg, #1d4ed8 0%, var(--color-blue) 100%) !important;
+  box-shadow: 0 6px 24px var(--color-blue-glow);
+  transform: translateY(-1px);
+}
+
+.bg-blue-600:active {
+  transform: translateY(0) scale(0.98);
+}
+
+/* ═══════════════════════════════
+   Table Row Hover
+   ═══════════════════════════════ */
+tbody tr {
+  transition: background-color 0.15s ease;
+}
+
+tbody tr:hover {
+  background-color: rgba(255, 255, 255, 0.02) !important;
+}
+
+/* ═══════════════════════════════
+   Loading Skeleton
+   ═══════════════════════════════ */
+.skeleton {
+  background: linear-gradient(90deg, var(--dark-card) 25%, rgba(255, 255, 255, 0.05) 50%, var(--dark-card) 75%);
+  background-size: 200% 100%;
+  animation: shimmer 1.5s infinite;
+  border-radius: var(--radius-sm);
+}
+
+/* ═══════════════════════════════
+   Tooltip
+   ═══════════════════════════════ */
+[data-tooltip] {
+  position: relative;
+}
+
+[data-tooltip]::after {
+  content: attr(data-tooltip);
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%) scale(0.95);
+  padding: 6px 12px;
+  background: rgba(0, 0, 0, 0.9);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 500;
+  border-radius: 6px;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.2s, transform 0.2s;
+  z-index: 100;
+}
+
+[data-tooltip]:hover::after {
+  opacity: 1;
+  transform: translateX(-50%) scale(1);
+}
+
+/* ═══════════════════════════════
+   Gradient Text Helper
+   ═══════════════════════════════ */
+.text-gradient {
+  background: linear-gradient(135deg, #00C0FF, #2563eb);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+
+/* ═══════════════════════════════
+   Modal Backdrop
+   ═══════════════════════════════ */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.7);
+  backdrop-filter: blur(8px);
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  animation: backdropFadeIn 0.2s ease-out;
+}
+
+@keyframes backdropFadeIn {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+.modal-content {
+  background: var(--dark-card);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius);
+  padding: 24px;
+  max-width: 400px;
+  width: 90%;
+  box-shadow: var(--shadow-elevated);
+  animation: fadeInUp 0.3s var(--transition-smooth) forwards;
+}
+
+/* ═══════════════════════════════
+   Responsive Utilities
+   ═══════════════════════════════ */
+@media (max-width: 768px) {
+  :root {
+    --radius: 12px;
+    --gap: 12px;
+  }
+}

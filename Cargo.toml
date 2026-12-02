@@ -1,0 +1,12 @@
+[workspace]
+resolver = "2"
+members = [
+  "crates/targetsfi-quant",
+  "crates/targetsfi-wasm",
+  "crates/targetsfi-api",
+]
+
+[workspace.package]
+edition = "2021"
+license = "Apache-2.0"
+version = "0.1.0"

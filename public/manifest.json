@@ -1,0 +1,22 @@
+{
+  "name": "TargetsFi App",
+  "short_name": "TargetsFi",
+  "description": "Premium Trading Tools & Quantitative Analysis",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#101010",
+  "theme_color": "#009DFF",
+  "icons": [
+    {
+      "src": "/logos/logo.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/logos/logo.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

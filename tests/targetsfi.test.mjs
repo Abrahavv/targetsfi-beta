@@ -1,0 +1,137 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+
+import {
+  buildPhoenixDepositTx,
+  buildPhoenixWithdrawTx,
+} from '../src/core/phoenix/PhoenixNativeService.js'
+import {
+  isValidSolanaAddress,
+  shortenAddress,
+  bytesToBase58,
+} from '../src/core/domain/SolanaWalletService.js'
+import { getRoutePath } from '../src/router/index.js'
+import tokensHandler from '../api/tokens.js'
+import solanaRpcHandler from '../api/solana-rpc.js'
+
+const SAMPLE_WALLET = 'So11111111111111111111111111111111111111112'
+
+function createMockRes() {
+  const headers = {}
+  const res = {
+    statusCode: 200,
+    body: null,
+    setHeader(k, v) {
+      headers[k.toLowerCase()] = v
+    },
+    getHeader(k) {
+      return headers[k.toLowerCase()]
+    },
+    status(code) {
+      this.statusCode = code
+      return this
+    },
+    json(payload) {
+      this.body = payload
+      return this
+    },
+    send(payload) {
+      this.body = payload
+      return this
+    },
+  }
+  return res
+}
+
+test('SolanaWalletService: validates addresses, shortens, and encodes Base58', () => {
+  assert.equal(isValidSolanaAddress(SAMPLE_WALLET), true)
+  assert.equal(isValidSolanaAddress('invalid-address'), false)
+  assert.equal(isValidSolanaAddress(''), false)
+  assert.equal(shortenAddress(SAMPLE_WALLET), 'So11…1112')
+  assert.equal(bytesToBase58(new Uint8Array([0, 1, 2])), '15T')
+})
+
+test('PhoenixNativeService: buildPhoenixDepositTx validates inputs and prepends registerTrader when needsOnboarding=true', async () => {
+  await assert.rejects(
+    () => buildPhoenixDepositTx({ authority: 'bad', usdcAmount: 10 }),
+    /Connect a valid Solana wallet/,
+  )
+  await assert.rejects(
+    () => buildPhoenixDepositTx({ authority: SAMPLE_WALLET, usdcAmount: 0.5 }),
+    /Minimum USDC deposit is \$1\.00/,
+  )
+
+  const existingUserTx = await buildPhoenixDepositTx({
+    authority: SAMPLE_WALLET,
+    usdcAmount: 25,
+    needsOnboarding: false,
+  })
+  assert.equal(existingUserTx.registeredTrader, false)
+  assert.equal(existingUserTx.transaction.message.compiledInstructions.length, 5)
+
+  const newUserTx = await buildPhoenixDepositTx({
+    authority: SAMPLE_WALLET,
+    usdcAmount: 25,
+    needsOnboarding: true,
+  })
+  assert.equal(newUserTx.registeredTrader, true)
+  assert.equal(newUserTx.transaction.message.compiledInstructions.length, 6)
+})
+
+test('PhoenixNativeService: buildPhoenixWithdrawTx validates minimum amount and builds tx', async () => {
+  await assert.rejects(
+    () => buildPhoenixWithdrawTx({ authority: SAMPLE_WALLET, usdcAmount: 0 }),
+    /Minimum USDC withdrawal is \$0\.01/,
+  )
+  const wd = await buildPhoenixWithdrawTx({
+    authority: SAMPLE_WALLET,
+    usdcAmount: 10,
+  })
+  assert.ok(wd.transaction)
+  assert.ok(wd.blockhash)
+})
+
+test('Router: resolves clean English paths without /en/ prefix', () => {
+  assert.equal(getRoutePath('home'), '/home')
+  assert.equal(getRoutePath('targetsperp'), '/perp')
+  assert.equal(getRoutePath('marketdelta'), '/delta')
+  assert.equal(getRoutePath('targetbox'), '/delta')
+  assert.equal(getRoutePath('stonks'), '/stonks')
+  assert.equal(getRoutePath('journaling'), '/trading-journal')
+  assert.equal(getRoutePath('targets'), '/investment-targets')
+  assert.equal(getRoutePath('unknown'), '/home')
+})
+
+test('Zero-Trust API Proxy (api/tokens.js): blocks path traversal, disallowed prefixes, and oversized POSTs', async () => {
+  const resTraversal = createMockRes()
+  await tokensHandler({ method: 'GET', query: { path: '../secret' } }, resTraversal)
+  assert.equal(resTraversal.statusCode, 400)
+
+  const resDisallowed = createMockRes()
+  await tokensHandler({ method: 'GET', query: { path: 'admin/users' } }, resDisallowed)
+  assert.equal(resDisallowed.statusCode, 400)
+
+  const prevKey = process.env.TOKENS_XYZ_API_KEY
+  process.env.TOKENS_XYZ_API_KEY = 'test-key'
+  try {
+    const resLarge = createMockRes()
+    await tokensHandler(
+      { method: 'POST', query: { path: 'assets/market-snapshots' }, body: { data: 'x'.repeat(40_000) } },
+      resLarge,
+    )
+    assert.equal(resLarge.statusCode, 413)
+  } finally {
+    if (prevKey === undefined) delete process.env.TOKENS_XYZ_API_KEY
+    else process.env.TOKENS_XYZ_API_KEY = prevKey
+  }
+})
+
+test('Zero-Trust API Proxy (api/solana-rpc.js): rejects non-GET and invalid Base58 wallets', async () => {
+  const resMethod = createMockRes()
+  await solanaRpcHandler({ method: 'POST', query: {} }, resMethod)
+  assert.equal(resMethod.statusCode, 405)
+
+  const resWallet = createMockRes()
+  await solanaRpcHandler({ method: 'GET', query: { wallet: 'not_a_pubkey' } }, resWallet)
+  assert.equal(resWallet.statusCode, 400)
+})

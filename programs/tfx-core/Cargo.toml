@@ -1,0 +1,8 @@
+[package]
+name = "tfx-core"
+version = "0.1.0"
+edition = "2021"
+description = "Deterministic fail-closed math and invariants for TargetsFi Solana Anchor programs"
+
+[lib]
+path = "src/lib.rs"

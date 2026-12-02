@@ -1,0 +1,1441 @@
+import {
+  CondensedOrderFlags,
+  Direction,
+  OrderFlags,
+  SelfTradeBehavior,
+  Side,
+  StopLossOrderKind,
+  buildCreateConditionalOrdersAccountIx,
+  buildPlaceMarketOrderIx,
+  buildPlaceMultiLimitOrderV2Ix,
+  createPhoenixClient,
+  encodeScaleSetTag,
+} from '@ellipsis-labs/rise'
+import {
+  ComputeBudgetProgram,
+  Connection,
+  PublicKey,
+  SystemProgram,
+  TransactionInstruction,
+  TransactionMessage,
+  VersionedTransaction,
+} from '@solana/web3.js'
+import { signWalletMessageBase58 } from '../domain/SolanaWalletService.js'
+import { ensureWasmLoaded, getWasmSync, rustApi } from '../rust/targetsfiBridge.js'
+import {
+  PHOENIX_BUILDER_AUTHORITY,
+  maybeWrapWithFlight,
+} from './PhoenixNativeService.js'
+
+export const PHOENIX_REFERRAL_CODE = '8199BEQA'
+export const PHOENIX_REFERRAL_URL = `https://phoenix.trade/?code=${PHOENIX_REFERRAL_CODE}`
+export const DEVNET_RPC_URL = 'https://api.devnet.solana.com'
+export const MAINNET_RPC_URL = 'https://solana-rpc.publicnode.com'
+export const SPL_MEMO_PROGRAM_ID = new PublicKey('MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr')
+
+export function getPhoenixMarketReferralUrl(symbol = 'SOL') {
+  return `https://phoenix.trade/trade/${encodeURIComponent(symbol)}?code=${PHOENIX_REFERRAL_CODE}`
+}
+
+export const CURATED_PAIR_PRESETS = [
+  { id: 'sol-eth', longSym: 'SOL', shortSym: 'ETH', tag: 'L1 Flippening', thesis: 'Solana vs Ethereum (Neutral to crypto drawdown)' },
+  { id: 'btc-gold', longSym: 'BTC', shortSym: 'GOLD', tag: 'Hard Money', thesis: 'Bitcoin vs Physical Gold (Store of value)' },
+  { id: 'nvda-qqq', longSym: 'NVDA', shortSym: 'QQQ', tag: 'AI Alpha', thesis: 'Isolated NVIDIA alpha vs Nasdaq 100 drawdown' },
+  { id: 'spcx-tsla', longSym: 'SPCX', shortSym: 'TSLA', tag: 'SpaceX Pre-IPO', thesis: 'SpaceX Pre-IPO vs Tesla (Exclusivo on-chain)' },
+  { id: 'hype-sol', longSym: 'HYPE', shortSym: 'SOL', tag: 'DEX vs L1', thesis: 'Fuerza relativa HYPE contra Solana' },
+]
+
+export const CORE_SYMBOLS = ['SOL', 'ETH', 'BTC', 'GOLD', 'NVDA', 'QQQ', 'SPCX', 'TSLA', 'HYPE']
+
+export const FALLBACK_MARKETS = [
+  { symbol: 'SOL', name: 'Solana', assetClass: 'crypto', priceUsd: 70.50, rawTickSize: 100, usdTickSize: 0.01, baseLotsDecimals: 2, takerFeeBps: 3.5, makerFeeBps: 0.5, maxLeverage: 25, marketPubkey: '71Si24E4uc3oCaPbPZTozC1ptSNNqygjjebxSmErSsC2', splinePubkey: '' },
+  { symbol: 'ETH', name: 'Ethereum', assetClass: 'crypto', priceUsd: 1650.00, rawTickSize: 100, usdTickSize: 0.01, baseLotsDecimals: 3, takerFeeBps: 3.5, makerFeeBps: 0.5, maxLeverage: 50, marketPubkey: '', splinePubkey: '' },
+  { symbol: 'BTC', name: 'Bitcoin', assetClass: 'crypto', priceUsd: 67050.0, rawTickSize: 1000, usdTickSize: 0.10, baseLotsDecimals: 4, takerFeeBps: 3.5, makerFeeBps: 0.5, maxLeverage: 50, marketPubkey: '', splinePubkey: '' },
+  { symbol: 'GOLD', name: 'Gold', assetClass: 'commodities', priceUsd: 4130.00, rawTickSize: 100, usdTickSize: 0.01, baseLotsDecimals: 3, takerFeeBps: 3.5, makerFeeBps: 0.5, maxLeverage: 25, marketPubkey: '', splinePubkey: '' },
+  { symbol: 'NVDA', name: 'NVIDIA', assetClass: 'equities', priceUsd: 138.50, rawTickSize: 100, usdTickSize: 0.01, baseLotsDecimals: 2, takerFeeBps: 3.5, makerFeeBps: 0.5, maxLeverage: 20, marketPubkey: '', splinePubkey: '' },
+  { symbol: 'QQQ', name: 'Nasdaq 100', assetClass: 'equities', priceUsd: 605.00, rawTickSize: 100, usdTickSize: 0.01, baseLotsDecimals: 2, takerFeeBps: 3.5, makerFeeBps: 0.5, maxLeverage: 20, marketPubkey: '', splinePubkey: '' },
+  { symbol: 'SPCX', name: 'SpaceX', assetClass: 'equities', priceUsd: 112.00, rawTickSize: 100, usdTickSize: 0.01, baseLotsDecimals: 2, takerFeeBps: 3.5, makerFeeBps: 0.5, maxLeverage: 10, marketPubkey: '', splinePubkey: '' },
+  { symbol: 'TSLA', name: 'Tesla', assetClass: 'equities', priceUsd: 338.00, rawTickSize: 100, usdTickSize: 0.01, baseLotsDecimals: 2, takerFeeBps: 3.5, makerFeeBps: 0.5, maxLeverage: 20, marketPubkey: '', splinePubkey: '' },
+  { symbol: 'HYPE', name: 'Hyperliquid', assetClass: 'crypto', priceUsd: 62.50, rawTickSize: 10, usdTickSize: 0.001, baseLotsDecimals: 2, takerFeeBps: 3.5, makerFeeBps: 0.5, maxLeverage: 20, marketPubkey: '', splinePubkey: '' },
+]
+
+let sharedPhoenixClient = null
+let cachedExchangeSnapshot = null
+let authenticatedWallet = ''
+
+export function getPhoenixClient() {
+  if (!sharedPhoenixClient) {
+    sharedPhoenixClient = createPhoenixClient({ auth: true })
+  }
+  return sharedPhoenixClient
+}
+
+function getReferralStorageKey(walletAddress) {
+  return `tfx_phx_ref_${PHOENIX_REFERRAL_CODE}_${walletAddress}`
+}
+
+// ── 1. Exact 20-Session Mon–Fri Compounding Schedule (+0.48%/day -> +10%/mo) ──
+
+export function computeTargetPerpCompounding({
+  initialCapitalUsd = 1000,
+  monthlyGoalPct = 10,
+  sessions = 20,
+}) {
+  const cap = Math.max(25, Number(initialCapitalUsd) || 1000)
+  const mDec = Math.min(1.0, Math.max(0.01, (Number(monthlyGoalPct) || 10) / 100))
+  const n = Math.min(30, Math.max(5, Math.round(Number(sessions) || 20)))
+
+  const dailyRate = Math.pow(1 + mDec, 1 / n) - 1
+  const annualizedPct = (Math.pow(1 + mDec, 12) - 1) * 100
+
+  const rows = []
+  let eq = cap
+  for (let d = 1; d <= n; d++) {
+    const startEq = eq
+    const targetUsd = startEq * dailyRate
+    const endEq = startEq + targetUsd
+    rows.push({
+      day: d,
+      startEquity: startEq,
+      targetUsd,
+      endEquity: endEq,
+    })
+    eq = endEq
+  }
+
+  return {
+    initialCapitalUsd: cap,
+    monthlyGoalPct: mDec * 100,
+    sessions: n,
+    dailyRateDec: dailyRate,
+    dailyRatePct: dailyRate * 100,
+    annualizedPct,
+    finalEquityUsd: cap * (1 + mDec),
+    rows,
+  }
+}
+
+// ── 2. Fetch Core Phoenix Markets ─────────────────────────────────────────────
+
+export async function fetchAllPhoenixMarkets() {
+  const client = getPhoenixClient()
+  try {
+    const snap = await client.api.exchange().getSnapshot()
+    if (Array.isArray(snap?.markets) && snap.markets.length > 0) {
+      cachedExchangeSnapshot = snap
+      const active = snap.markets
+        .filter((m) => m.marketStatus === 'active' && CORE_SYMBOLS.includes(m.symbol))
+        .map((m) => {
+          const rawTick = Number(m.tickSize) || 100
+          return {
+            symbol: m.symbol,
+            name: m.metadata?.name || m.displayName || m.symbol,
+            assetClass: m.metadata?.assetClass || 'crypto',
+            priceUsd: 0,
+            rawTickSize: rawTick,
+            usdTickSize: rawTick / 10_000,
+            baseLotsDecimals: Number(m.baseLotsDecimals ?? 2),
+            takerFeeBps: Number(((m.takerFee ?? 0.00035) * 10_000).toFixed(2)),
+            makerFeeBps: Number(((m.makerFee ?? 0.00005) * 10_000).toFixed(2)),
+            maxLeverage: Number(m.leverageTiers?.[0]?.maxLeverage || 20),
+            marketPubkey: m.marketPubkey,
+            splinePubkey: m.splinePubkey,
+          }
+        })
+      return { live: true, markets: active }
+    }
+  } catch {
+    // Fallback if offline
+  }
+  return { live: false, markets: FALLBACK_MARKETS.map((m) => ({ ...m })) }
+}
+
+// ── 3. L2 Orderbook Depth Walk (Exact VWAP & Slippage Impact) ─────────────────
+
+function extractL2Book(ob) {
+  const rawBids = Array.isArray(ob?.bids) ? ob.bids : []
+  const rawAsks = Array.isArray(ob?.asks) ? ob.asks : []
+  const bids = rawBids
+    .slice(0, 25)
+    .map((l) => [Number(l[0]), Number(l[1])])
+    .filter((l) => Number.isFinite(l[0]) && Number.isFinite(l[1]) && l[0] > 0 && l[1] > 0)
+  const asks = rawAsks
+    .slice(0, 25)
+    .map((l) => [Number(l[0]), Number(l[1])])
+    .filter((l) => Number.isFinite(l[0]) && Number.isFinite(l[1]) && l[0] > 0 && l[1] > 0)
+
+  if (bids.length === 0 || asks.length === 0) return null
+  const bestBid = bids[0][0]
+  const bestAsk = asks[0][0]
+  const mid = (bestBid + bestAsk) / 2
+  return {
+    bestBid,
+    bestAsk,
+    mid,
+    spreadBps: ((bestAsk - bestBid) / mid) * 10_000,
+    bids,
+    asks,
+  }
+}
+
+/**
+ * Walks real L2 levels (`asks` when buying, `bids` when selling) to compute exact VWAP,
+ * worst fill price, price impact in bps, and liquidity coverage %.
+ */
+export function walkOrderbookVwap(book, side, targetUnits) {
+  const levels = side === 'buy' ? book?.asks : book?.bids
+  const topPx = side === 'buy' ? book?.bestAsk : book?.bestBid
+  if (!Array.isArray(levels) || levels.length === 0 || !topPx || targetUnits <= 0) {
+    return {
+      vwapPx: topPx || 0,
+      worstPx: topPx || 0,
+      impactBps: 0,
+      coveragePct: 100,
+      levelsConsumed: 1,
+    }
+  }
+
+  let rem = targetUnits
+  let filled = 0
+  let costUsd = 0
+  let worstPx = topPx
+  let levelsConsumed = 0
+
+  for (const [px, qty] of levels) {
+    if (rem <= 0) break
+    const take = Math.min(rem, qty)
+    filled += take
+    costUsd += take * px
+    worstPx = px
+    rem -= take
+    levelsConsumed += 1
+  }
+
+  const coveragePct = Math.min(100, (filled / targetUnits) * 100)
+  const vwapPx = filled > 0 ? costUsd / filled : topPx
+  const impactBps = topPx > 0 ? (Math.abs(vwapPx - topPx) / topPx) * 10_000 : 0
+
+  return {
+    vwapPx,
+    worstPx,
+    impactBps,
+    coveragePct,
+    levelsConsumed,
+  }
+}
+
+// ── 4. Medallion Cointegration Engine: Beta-Residual Z-Score, OU Half-Life & Hurst ─
+
+/**
+ * Computes:
+ * 1. Return-based OLS Minimum-Variance Beta*: Cov(dlnA, dlnB) / Var(dlnB)
+ * 2. Cointegrated Log-Spread Residual: eps_t = ln(P_A,t) - alpha* - beta* ln(P_B,t)
+ * 3. Beta-Adjusted Z-Score: Z_t = eps_t / sigma_eps (fixes false signals when beta != 1!)
+ * 4. Ornstein-Uhlenbeck Half-Life (tau_1/2 in hours) via AR(1) regression on eps_t
+ * 5. Variance-Ratio Hurst Exponent H at lag q=4h (H < 0.5 = mean-reverting; H > 0.56 = trending)
+ */
+export function computePairStatisticalAnalytics(candlesA, candlesB, livePxA = null, livePxB = null) {
+  const mapB = new Map()
+  const wasmCandlesB = []
+  for (const b of candlesB || []) {
+    const t = Math.max(0, Math.trunc(Number(b.time)))
+    const px = Number(b.markClose ?? b.close)
+    if (Number.isFinite(px) && px > 0) {
+      mapB.set(t, px)
+      wasmCandlesB.push({ time: t, close: px })
+    }
+  }
+
+  const aligned = []
+  const wasmCandlesA = []
+  for (const a of candlesA || []) {
+    const t = Math.max(0, Math.trunc(Number(a.time)))
+    const pxA = Number(a.markClose ?? a.close)
+    if (Number.isFinite(pxA) && pxA > 0) {
+      wasmCandlesA.push({ time: t, close: pxA })
+      const pxB = mapB.get(t)
+      if (pxB) {
+        aligned.push({ time: t, pxA, pxB, lnA: Math.log(pxA), lnB: Math.log(pxB), ratio: pxA / pxB })
+      }
+    }
+  }
+  aligned.sort((x, y) => x.time - y.time)
+
+  const wasm = getWasmSync()
+  if (wasm?.wasm_compute_pair_analytics && aligned.length >= 12) {
+    try {
+      const a = wasm.wasm_compute_pair_analytics(
+        wasmCandlesA,
+        wasmCandlesB,
+        livePxA && livePxA > 0 ? Number(livePxA) : undefined,
+        livePxB && livePxB > 0 ? Number(livePxB) : undefined,
+      )
+      const epsRaw = aligned.map((p) => p.lnA - a.alpha - a.ols_beta * p.lnB)
+      const meanEps = epsRaw.reduce((s, v) => s + v, 0) / Math.max(1, epsRaw.length)
+      const points = aligned.map((p, idx) => ({
+        time: p.time,
+        pxA: p.pxA,
+        pxB: p.pxB,
+        ratio: p.ratio,
+        residualPct: (epsRaw[idx] - meanEps) * 100,
+      }))
+      return {
+        rawRust: a,
+        points,
+        alpha: a.alpha,
+        olsBeta: a.ols_beta,
+        correlation: a.correlation,
+        stdEps: a.std_eps,
+        stdSpreadPct: a.std_spread_pct,
+        liveResidualPct: a.live_residual_pct,
+        zScore: a.z_score,
+        hurst: a.hurst,
+        halfLifeHours: a.half_life_hours,
+        isMeanReverting: a.is_mean_reverting,
+        regimeLabel: a.regime_label,
+        relChangePct: a.rel_change_pct,
+        signalState: a.signal_state,
+        recommendedInvert: a.recommended_invert ?? null,
+        expectedReversionBps: a.expected_reversion_bps,
+        stopDivergenceBps: a.stop_divergence_bps,
+        confidence: a.confidence,
+      }
+    } catch { }
+  }
+
+  return {
+    rawRust: null,
+    points: aligned.map((p) => ({ ...p, residualPct: 0 })),
+    alpha: 0,
+    olsBeta: 1.0,
+    correlation: 0,
+    stdEps: 0.012,
+    stdSpreadPct: 1.2,
+    liveResidualPct: 0,
+    zScore: 0,
+    hurst: 0.50,
+    halfLifeHours: 24.0,
+    isMeanReverting: false,
+    regimeLabel: 'Sincronizando WASM...',
+    relChangePct: 0,
+    signalState: 'WAIT_NEUTRAL',
+    recommendedInvert: null,
+    expectedReversionBps: 0,
+    stopDivergenceBps: 240,
+    confidence: 0,
+  }
+}
+
+export async function fetchLivePairTelemetry(symA, symB) {
+  await ensureWasmLoaded()
+  const client = getPhoenixClient()
+  const [obARes, obBRes, canARes, canBRes, fundARes, fundBRes] = await Promise.allSettled([
+    client.api.orderbook().getOrderbook(symA),
+    client.api.orderbook().getOrderbook(symB),
+    client.api.candles().getCandles(symA, { timeframe: '1h', limit: 72 }),
+    client.api.candles().getCandles(symB, { timeframe: '1h', limit: 72 }),
+    client.api.funding().getFundingOverviewBySymbol(symA, { perMarketLimit: 6 }),
+    client.api.funding().getFundingOverviewBySymbol(symB, { perMarketLimit: 6 }),
+  ])
+
+  const bookA = obARes.status === 'fulfilled' ? extractL2Book(obARes.value) : null
+  const bookB = obBRes.status === 'fulfilled' ? extractL2Book(obBRes.value) : null
+  const candlesA = canARes.status === 'fulfilled' ? canARes.value : []
+  const candlesB = canBRes.status === 'fulfilled' ? canBRes.value : []
+
+  const lastFundA = fundARes.status === 'fulfilled' ? fundARes.value?.points?.slice(-1)?.[0] : null
+  const lastFundB = fundBRes.status === 'fulfilled' ? fundBRes.value?.points?.slice(-1)?.[0] : null
+
+  const pxA = bookA?.mid || Number.parseFloat(lastFundA?.markPrice) || Number(candlesA.slice(-1)?.[0]?.close) || 100
+  const pxB = bookB?.mid || Number.parseFloat(lastFundB?.markPrice) || Number(candlesB.slice(-1)?.[0]?.close) || 100
+
+  const stats = computePairStatisticalAnalytics(candlesA, candlesB, pxA, pxB)
+
+  const rateHrBpsA = Number.parseFloat(lastFundA?.fundingRate) || 0
+  const rateHrBpsB = Number.parseFloat(lastFundB?.fundingRate) || 0
+  const fundingAprPctA = (rateHrBpsA * 24 * 365) / 100
+  const fundingAprPctB = (rateHrBpsB * 24 * 365) / 100
+
+  const synBid = bookA && bookB ? bookA.bestBid / bookB.bestAsk : pxA / pxB
+  const synAsk = bookA && bookB ? bookA.bestAsk / bookB.bestBid : pxA / pxB
+  const synMid = pxA / pxB
+  const synSpreadBps = synMid > 0 ? ((synAsk - synBid) / synMid) * 10_000 : 2.5
+
+  return {
+    symA,
+    symB,
+    pxA,
+    pxB,
+    bookA: bookA || { bestBid: pxA * 0.9995, bestAsk: pxA * 1.0005, mid: pxA, spreadBps: 1.0, bids: [[pxA * 0.9995, 1000]], asks: [[pxA * 1.0005, 1000]] },
+    bookB: bookB || { bestBid: pxB * 0.9995, bestAsk: pxB * 1.0005, mid: pxB, spreadBps: 1.0, bids: [[pxB * 0.9995, 1000]], asks: [[pxB * 1.0005, 1000]] },
+    synBid,
+    synAsk,
+    synMid,
+    synSpreadBps,
+    fundingAprPctA,
+    fundingAprPctB,
+    stats,
+  }
+}
+
+/**
+ * Scans all 5 flagship pairs using Beta-Adjusted Z-Score + Hurst + OU Half-Life
+ * to rank the highest-edge mean-reverting Stat-Arb opportunity!
+ */
+function formatScannerSummary(preset, a, edgeScore) {
+  const actionable = a.recommended_invert !== null && a.recommended_invert !== undefined && a.expected_reversion_bps > 14
+  const recInvert = actionable ? Boolean(a.recommended_invert) : a.z_score > 0
+  const signalLabel = !a.is_mean_reverting
+    ? `Trending · H=${a.hurst.toFixed(2)}`
+    : actionable
+      ? recInvert
+        ? `SEÑAL: Long ${preset.shortSym} (${a.z_score >= 0 ? '+' : ''}${a.z_score.toFixed(1)}σ)`
+        : `SEÑAL: Long ${preset.longSym} (${a.z_score >= 0 ? '+' : ''}${a.z_score.toFixed(1)}σ)`
+      : `Esperar · Z ${a.z_score >= 0 ? '+' : ''}${a.z_score.toFixed(1)}σ`
+
+  return {
+    zScore: a.z_score,
+    absZ: Math.abs(a.z_score),
+    olsBeta: a.ols_beta,
+    hurst: a.hurst,
+    halfLifeHours: a.half_life_hours,
+    isMeanReverting: a.is_mean_reverting,
+    regimeLabel: a.regime_label,
+    actionable,
+    recommendedInvert: a.recommended_invert ?? null,
+    suggestInvert: recInvert,
+    confidence: a.confidence ?? 0,
+    expectedReversionBps: a.expected_reversion_bps ?? 0,
+    edgeScore,
+    signalLabel,
+  }
+}
+
+export async function scanTop5PairsSnapshot() {
+  await ensureWasmLoaded()
+  // Fast path: Rust targetsfi-api cached scanner (<1ms) — now scans the exact 5 Phoenix pairs!
+  try {
+    const rustRows = await rustApi.scannerTop5()
+    if (Array.isArray(rustRows) && rustRows.length > 0) {
+      const byId = new Map(rustRows.map((r) => [r.id, r]))
+      if (CURATED_PAIR_PRESETS.every((p) => byId.has(p.id))) {
+        const summaries = {}
+        let bestPresetId = CURATED_PAIR_PRESETS[0].id
+        let bestEdgeScore = -1
+        for (const p of CURATED_PAIR_PRESETS) {
+          const r = byId.get(p.id)
+          summaries[p.id] = formatScannerSummary(p, r.analytics, r.edge_score)
+          if (r.edge_score > bestEdgeScore) {
+            bestEdgeScore = r.edge_score
+            bestPresetId = p.id
+          }
+        }
+        return { summaries, bestPresetId }
+      }
+    }
+  } catch { }
+
+  const client = getPhoenixClient()
+  const candleEntries = await Promise.allSettled(
+    CORE_SYMBOLS.map(async (sym) => [sym, await client.api.candles().getCandles(sym, { timeframe: '1h', limit: 96 })]),
+  )
+  const candleMap = new Map()
+  for (const res of candleEntries) {
+    if (res.status === 'fulfilled') candleMap.set(res.value[0], res.value[1])
+  }
+
+  const summaries = {}
+  let bestPresetId = CURATED_PAIR_PRESETS[0].id
+  let bestEdgeScore = -1
+
+  for (const p of CURATED_PAIR_PRESETS) {
+    const cA = candleMap.get(p.longSym) || []
+    const cB = candleMap.get(p.shortSym) || []
+    const st = computePairStatisticalAnalytics(cA, cB)
+    const raw = st.rawRust || {
+      z_score: st.zScore,
+      ols_beta: st.olsBeta,
+      hurst: st.hurst,
+      half_life_hours: st.halfLifeHours,
+      is_mean_reverting: st.isMeanReverting,
+      regime_label: st.regimeLabel,
+      recommended_invert: st.recommendedInvert,
+      expected_reversion_bps: st.expectedReversionBps,
+      confidence: st.confidence,
+    }
+    const netRevBps = Math.max(0, (raw.expected_reversion_bps || 0) - 14)
+    const regimeMult = raw.is_mean_reverting ? 1.0 : 0.10
+    const hurstWeight = Math.min(0.85, Math.max(0.10, 1 - raw.hurst))
+    const hlDenom = Math.sqrt(Math.max(2, raw.half_life_hours))
+    const edgeScore =
+      raw.recommended_invert !== null && raw.recommended_invert !== undefined && netRevBps > 0
+        ? 10 + ((netRevBps / 25) * hurstWeight * regimeMult) / hlDenom
+        : (Math.abs(raw.z_score) * hurstWeight * regimeMult) / hlDenom
+
+    summaries[p.id] = formatScannerSummary(p, raw, edgeScore)
+
+    if (edgeScore > bestEdgeScore) {
+      bestEdgeScore = edgeScore
+      bestPresetId = p.id
+    }
+  }
+
+  return { summaries, bestPresetId }
+}
+
+// ── 5. Exact Target Perp Sizing with Full L2 VWAP Walk & Fail-Closed Gates ───
+
+export function snapUsdToTick(priceUsd, market) {
+  const tick = Number(market?.usdTickSize) > 0 ? Number(market.usdTickSize) : 0.01
+  return Math.round(priceUsd / tick) * tick
+}
+
+export function usdToPriceInTicks(priceUsd, market) {
+  const tick = Number(market?.usdTickSize) > 0 ? Number(market.usdTickSize) : 0.01
+  return BigInt(Math.max(1, Math.round(priceUsd / tick)))
+}
+
+export function computeSyntheticPairPlan({
+  marketA,
+  marketB,
+  telemetry,
+  marginUsd = 1000,
+  leverage = 3,
+  weighting = 'beta',
+  executionStyle = 'fok',
+  maxImpactBps = 45,
+  allowOverride = false,
+}) {
+  if (!marketA || !marketB || marketA.symbol === marketB.symbol) {
+    return { valid: false, tradeableSignal: false, error: 'Invalid pair.' }
+  }
+
+  const wasm = getWasmSync()
+  const rawAsksA = (telemetry?.bookA?.asks || []).map(([price, qty]) => ({ price: Number(price), qty: Number(qty) }))
+  const rawBidsB = (telemetry?.bookB?.bids || []).map(([price, qty]) => ({ price: Number(price), qty: Number(qty) }))
+  const asksA = rawAsksA.length > 0 ? rawAsksA : [{ price: Number(marketA.priceUsd || 100), qty: 10_000 }]
+  const bidsB = rawBidsB.length > 0 ? rawBidsB : [{ price: Number(marketB.priceUsd || 100), qty: 10_000 }]
+
+  if (wasm?.wasm_compute_synthetic_pair_plan) {
+    try {
+      const specA = {
+        symbol: marketA.symbol,
+        usd_tick_size: Number(marketA.usdTickSize) || 0.01,
+        base_lots_decimals: Number(marketA.baseLotsDecimals) || 2,
+        taker_fee_bps: Number(marketA.takerFeeBps) || 3.5,
+        maker_fee_bps: Number(marketA.makerFeeBps) || 0.5,
+        max_leverage: Number(marketA.maxLeverage) || 20,
+      }
+      const specB = {
+        symbol: marketB.symbol,
+        usd_tick_size: Number(marketB.usdTickSize) || 0.01,
+        base_lots_decimals: Number(marketB.baseLotsDecimals) || 2,
+        taker_fee_bps: Number(marketB.takerFeeBps) || 3.5,
+        maker_fee_bps: Number(marketB.makerFeeBps) || 0.5,
+        max_leverage: Number(marketB.maxLeverage) || 20,
+      }
+      const res = wasm.wasm_compute_synthetic_pair_plan(
+        specA,
+        specB,
+        asksA,
+        bidsB,
+        Number(telemetry?.stats?.olsBeta) || 1.0,
+        Math.max(25, Number(marginUsd) || 1000),
+        Math.max(1, Math.trunc(Number(leverage) || 3)),
+        weighting === 'equal' ? 'equal' : 'beta',
+        executionStyle === 'maker' ? 'maker' : 'fok',
+        telemetry?.stats?.rawRust || null,
+        Number(maxImpactBps) || 45,
+        Boolean(allowOverride),
+      )
+
+      const legA = res.leg_a
+      const legB = res.leg_b
+      const fundA = telemetry?.fundingAprPctA || 0
+      const fundB = telemetry?.fundingAprPctB || 0
+      const cleanMargin = Math.max(25, Number(marginUsd) || 1000)
+      const exactNotionalA = legA?.notional_usd || 0
+      const exactNotionalB = legB?.notional_usd || 0
+      const netCarryUsdPerYear = exactNotionalB * (fundB / 100) - exactNotionalA * (fundA / 100)
+      const netCarryAprOnMarginPct = (netCarryUsdPerYear / cleanMargin) * 100
+
+      return {
+        valid: res.valid,
+        tradeableSignal: res.tradeable_signal,
+        signalGateReason: res.signal_gate_reason || '',
+        error: res.error || '',
+        executionStyle,
+        regimeWarning: res.signal_gate_reason || '',
+        marginUsd: cleanMargin,
+        leverage: Math.max(1, Math.trunc(Number(leverage) || 3)),
+        weighting,
+        vwapImpactBps: res.vwap_impact_bps,
+        expectedReversionBps: res.expected_reversion_bps,
+        stopDivergenceBps: res.stop_divergence_bps,
+        netEdgeBps: res.net_edge_bps,
+        netTpPnlUsd: res.net_tp_pnl_usd,
+        netSlPnlUsd: res.net_sl_pnl_usd,
+        rrRatio: res.rr_ratio,
+        timeStopHours: res.time_stop_hours,
+        totalFeeUsd: res.total_fee_usd,
+        requiredSpreadReversionPct: res.required_spread_reversion_pct,
+        netCarryAprOnMarginPct,
+        exactTotalVolumeUsd: exactNotionalA + exactNotionalB,
+        legA: legA
+          ? {
+            symbol: legA.symbol,
+            side: 'LONG',
+            entryPx: legA.entry_px,
+            tpPx: legA.tp_px,
+            slPx: legA.sl_px,
+            fokLimitTicks: BigInt(legA.fok_limit_ticks),
+            entryTicks: BigInt(legA.entry_ticks),
+            tpTicks: BigInt(legA.tp_ticks),
+            slTicks: BigInt(legA.sl_ticks),
+            baseLots: Number(legA.base_lots),
+            units: legA.units,
+            decimals: marketA.baseLotsDecimals,
+            notionalUsd: legA.notional_usd,
+          }
+          : null,
+        legB: legB
+          ? {
+            symbol: legB.symbol,
+            side: 'SHORT',
+            entryPx: legB.entry_px,
+            tpPx: legB.tp_px,
+            slPx: legB.sl_px,
+            fokLimitTicks: BigInt(legB.fok_limit_ticks),
+            entryTicks: BigInt(legB.entry_ticks),
+            tpTicks: BigInt(legB.tp_ticks),
+            slTicks: BigInt(legB.sl_ticks),
+            baseLots: Number(legB.base_lots),
+            units: legB.units,
+            decimals: marketB.baseLotsDecimals,
+            notionalUsd: legB.notional_usd,
+          }
+          : null,
+      }
+    } catch (err) {
+      return { valid: false, tradeableSignal: false, error: err?.message || 'Rust WASM calculation error.' }
+    }
+  }
+
+  return {
+    valid: false,
+    tradeableSignal: false,
+    signalGateReason: 'Initializing Rust WASM quantitative engine...',
+    error: 'Initializing Rust WASM quantitative engine...',
+  }
+}
+
+// ── 6. Referral 8199BEQA + Trader PDA On-Chain Check + SVM Compiler ───────────
+
+export async function checkPhoenixWalletReferral(walletAddress, mainnetConnection = null) {
+  const client = getPhoenixClient()
+  let cachedTraderPda = ''
+  try {
+    cachedTraderPda = localStorage.getItem(getReferralStorageKey(walletAddress)) || ''
+  } catch {
+    // Ignore
+  }
+
+  let derivedPda = cachedTraderPda
+  if (!derivedPda) {
+    try {
+      derivedPda = await client.pda.getTraderAddress({
+        authority: walletAddress,
+        traderPdaIndex: 0,
+        subaccountIndex: 0,
+      })
+    } catch {
+      // Ignore
+    }
+  }
+
+  let onchainInitialized = false
+  if (derivedPda && mainnetConnection) {
+    try {
+      const info = await mainnetConnection.getAccountInfo(new PublicKey(derivedPda), 'confirmed')
+      onchainInitialized = Boolean(info && info.lamports > 0n)
+    } catch {
+      // Ignore RPC rate limit
+    }
+  }
+
+  try {
+    const res = await client.api.invite().checkWallet(walletAddress)
+    const linked = Boolean(cachedTraderPda || onchainInitialized || res?.whitelisted || res?.invite_code_used)
+    return { ok: true, linked, onchainInitialized, traderPda: derivedPda, data: res }
+  } catch {
+    return {
+      ok: Boolean(cachedTraderPda || onchainInitialized),
+      linked: Boolean(cachedTraderPda || onchainInitialized),
+      onchainInitialized,
+      traderPda: derivedPda,
+    }
+  }
+}
+
+export async function ensurePhoenixWalletSession(walletAddress, providerId = 'auto') {
+  const cleanAddr = String(walletAddress || '').trim()
+  if (!cleanAddr) throw new Error('Conecta una wallet Solana primero')
+  const client = getPhoenixClient()
+  if (authenticatedWallet === cleanAddr && client.sessionManager?.getAccessToken?.()) {
+    return client
+  }
+  const nonceRes = await client.auth.getWalletNonce(cleanAddr)
+  const sig58 = await signWalletMessageBase58(nonceRes.message, providerId)
+  await client.auth.loginWithWalletSignature(cleanAddr, sig58, nonceRes.nonce_id)
+  authenticatedWallet = cleanAddr
+  return client
+}
+
+export async function activatePhoenixReferral(
+  walletAddress,
+  referralCode = PHOENIX_REFERRAL_CODE,
+  providerId = 'auto',
+) {
+  const cleanAddr = String(walletAddress || '').trim()
+  if (PHOENIX_BUILDER_AUTHORITY && cleanAddr === PHOENIX_BUILDER_AUTHORITY) {
+    throw new Error('Self-referral blocked by official Phoenix rules.')
+  }
+  const client = await ensurePhoenixWalletSession(cleanAddr, providerId)
+  const res = await client.api.invite().activateReferral({
+    authority: cleanAddr,
+    referral_code: referralCode,
+  })
+  if (res?.trader_pda) {
+    try {
+      localStorage.setItem(getReferralStorageKey(cleanAddr), res.trader_pda)
+    } catch {
+      // Ignore
+    }
+  }
+  return res
+}
+
+function kitInstructionToWeb3(ix) {
+  return new TransactionInstruction({
+    programId: new PublicKey(ix.programAddress),
+    keys: (ix.accounts || []).map((acc) => ({
+      pubkey: new PublicKey(acc.address),
+      isSigner: acc.role === 2 || acc.role === 3,
+      isWritable: acc.role === 1 || acc.role === 3,
+    })),
+    data: new Uint8Array(ix.data),
+  })
+}
+
+export async function compileAtomicPairInstructions({
+  authorityAddress,
+  marketA,
+  marketB,
+  plan,
+  action = 'open',
+}) {
+  const client = getPhoenixClient()
+  const snap = cachedExchangeSnapshot || (await client.api.exchange().getSnapshot())
+  cachedExchangeSnapshot = snap
+
+  const snapA = snap.markets.find((m) => m.symbol === marketA.symbol)
+  const snapB = snap.markets.find((m) => m.symbol === marketB.symbol)
+  if (!snapA || !snapB) {
+    throw new Error(`Markets ${marketA.symbol}/${marketB.symbol} unavailable`)
+  }
+
+  const traderAccount = await client.pda.getTraderAddress({
+    authority: authorityAddress,
+    traderPdaIndex: 0,
+    subaccountIndex: 0,
+  })
+
+  const sharedBaseA = {
+    trader: authorityAddress,
+    traderAccount,
+    perpAssetMap: snap.exchange.perpAssetMap,
+    orderbook: snapA.marketPubkey,
+    splineCollection: snapA.splinePubkey,
+    activeTraderBuffer: snap.exchange.activeTraderBuffer,
+    globalTraderIndex: snap.exchange.globalTraderIndex,
+  }
+  const sharedBaseB = {
+    ...sharedBaseA,
+    orderbook: snapB.marketPubkey,
+    splineCollection: snapB.splinePubkey,
+  }
+
+  const baseId = (Math.floor(Date.now() / 1000) % 60) * 2 + 1
+  const nowBig = BigInt(Date.now())
+  let kitIxs = []
+
+  if (action === 'close') {
+    const closeIocA = buildPlaceMarketOrderIx({
+      ...sharedBaseA,
+      orderPacket: {
+        side: Side.Ask,
+        priceInTicks: null,
+        numBaseLots: BigInt(plan.legA.baseLots),
+        numQuoteLots: null,
+        minBaseLotsToFill: 0n,
+        minQuoteLotsToFill: 0n,
+        selfTradeBehavior: SelfTradeBehavior.DecrementTake,
+        matchLimit: null,
+        clientOrderId: nowBig,
+        lastValidSlot: null,
+        orderFlags: OrderFlags.ReduceOnly,
+        cancelExisting: true,
+      },
+    })
+    const closeIocB = buildPlaceMarketOrderIx({
+      ...sharedBaseB,
+      orderPacket: {
+        side: Side.Bid,
+        priceInTicks: null,
+        numBaseLots: BigInt(plan.legB.baseLots),
+        numQuoteLots: null,
+        minBaseLotsToFill: 0n,
+        minQuoteLotsToFill: 0n,
+        selfTradeBehavior: SelfTradeBehavior.DecrementTake,
+        matchLimit: null,
+        clientOrderId: nowBig + 1n,
+        lastValidSlot: null,
+        orderFlags: OrderFlags.ReduceOnly,
+        cancelExisting: true,
+      },
+    })
+    kitIxs = [closeIocA, closeIocB]
+  } else if (plan.executionStyle === 'fok') {
+    const lotsA = BigInt(plan.legA.baseLots)
+    const lotsB = BigInt(plan.legB.baseLots)
+
+    const fokA = buildPlaceMarketOrderIx({
+      ...sharedBaseA,
+      orderPacket: {
+        side: Side.Bid,
+        priceInTicks: plan.legA.fokLimitTicks,
+        numBaseLots: lotsA,
+        numQuoteLots: null,
+        minBaseLotsToFill: lotsA,
+        minQuoteLotsToFill: 0n,
+        selfTradeBehavior: SelfTradeBehavior.DecrementTake,
+        matchLimit: null,
+        clientOrderId: nowBig,
+        lastValidSlot: null,
+        orderFlags: OrderFlags.None,
+        cancelExisting: false,
+      },
+    })
+
+    const fokB = buildPlaceMarketOrderIx({
+      ...sharedBaseB,
+      orderPacket: {
+        side: Side.Ask,
+        priceInTicks: plan.legB.fokLimitTicks,
+        numBaseLots: lotsB,
+        numQuoteLots: null,
+        minBaseLotsToFill: lotsB,
+        minQuoteLotsToFill: 0n,
+        selfTradeBehavior: SelfTradeBehavior.DecrementTake,
+        matchLimit: null,
+        clientOrderId: nowBig + 1n,
+        lastValidSlot: null,
+        orderFlags: OrderFlags.None,
+        cancelExisting: false,
+      },
+    })
+
+    const slA = plan.legA.slTicks
+      ? await client.ixs.buildPlacePositionConditionalOrder({
+        authority: authorityAddress,
+        symbol: marketA.symbol,
+        lessTriggerOrder: {
+          triggerDirection: Direction.LessThan,
+          tradeSide: Side.Ask,
+          orderKind: StopLossOrderKind.Market,
+          triggerPrice: plan.legA.slTicks,
+          executionPrice: null,
+        },
+        sizePercent: 100,
+      })
+      : null
+
+    const slB = plan.legB.slTicks
+      ? await client.ixs.buildPlacePositionConditionalOrder({
+        authority: authorityAddress,
+        symbol: marketB.symbol,
+        greaterTriggerOrder: {
+          triggerDirection: Direction.GreaterThan,
+          tradeSide: Side.Bid,
+          orderKind: StopLossOrderKind.Market,
+          triggerPrice: plan.legB.slTicks,
+          executionPrice: null,
+        },
+        sizePercent: 100,
+      })
+      : null
+
+    // Atomic FOK entry on both legs + emergency catastrophic margin SLs (no orphan-leg limit TPs!)
+    kitIxs = [fokA, fokB, ...(slA ? [slA] : []), ...(slB ? [slB] : [])]
+  } else {
+    const makerA = buildPlaceMultiLimitOrderV2Ix({
+      ...sharedBaseA,
+      multipleOrderPacket: {
+        bids: [{
+          priceInTicks: plan.legA.entryTicks,
+          sizeInBaseLots: BigInt(plan.legA.baseLots),
+          lastValidSlot: null,
+          flags: CondensedOrderFlags.Slide,
+        }],
+        asks: [],
+        clientOrderId: nowBig,
+        scaleSetId: encodeScaleSetTag(baseId, false),
+      },
+    })
+
+    const makerB = buildPlaceMultiLimitOrderV2Ix({
+      ...sharedBaseB,
+      multipleOrderPacket: {
+        bids: [],
+        asks: [{
+          priceInTicks: plan.legB.entryTicks,
+          sizeInBaseLots: BigInt(plan.legB.baseLots),
+          lastValidSlot: null,
+          flags: CondensedOrderFlags.Slide,
+        }],
+        clientOrderId: nowBig + 1n,
+        scaleSetId: encodeScaleSetTag(baseId + 1, false),
+      },
+    })
+
+    kitIxs = [makerA, makerB]
+  }
+
+  // Wrap Phoenix order instructions with official Flight Builder attribution when configured
+  const wrappedKitIxs = await Promise.all(
+    kitIxs.map((ix) => maybeWrapWithFlight(ix, authorityAddress, client, snap)),
+  )
+  const web3Ixs = wrappedKitIxs.map(kitInstructionToWeb3)
+  const probeMsg = new TransactionMessage({
+    payerKey: new PublicKey(authorityAddress),
+    recentBlockhash: '11111111111111111111111111111111',
+    instructions: [
+      ComputeBudgetProgram.setComputeUnitLimit({ units: 450_000 }),
+      ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 15_000 }),
+      ...web3Ixs,
+    ],
+  }).compileToV0Message()
+  const wireBytesLength = new VersionedTransaction(probeMsg).serialize().byteLength
+
+  return {
+    traderAccount,
+    web3Ixs,
+    phoenixIxCount: web3Ixs.length,
+    staticAccountsCount: probeMsg.staticAccountKeys.length,
+    wireBytesLength,
+  }
+}
+
+export async function buildAtomicPairMainnetTx({
+  account,
+  marketA,
+  marketB,
+  plan,
+  action = 'open',
+  connection: externalConn = null,
+}) {
+  const payer = new PublicKey(String(account || '').trim())
+  if (!plan?.valid) throw new Error(plan?.error || 'Invalid pair')
+
+  const compiled = await compileAtomicPairInstructions({
+    authorityAddress: payer.toBase58(),
+    marketA,
+    marketB,
+    plan,
+    action,
+  })
+
+  const conn = externalConn || new Connection(MAINNET_RPC_URL, 'confirmed')
+  const extraPreIxs = []
+  if (action === 'open' && plan.executionStyle === 'fok') {
+    const client = getPhoenixClient()
+    const condOrdersAddr = await client.pda.getConditionalOrdersAddress({ traderAccount: compiled.traderAccount })
+    const condInfo = await conn.getAccountInfo(new PublicKey(condOrdersAddr)).catch(() => null)
+    if (!condInfo) {
+      extraPreIxs.push(
+        kitInstructionToWeb3(
+          buildCreateConditionalOrdersAccountIx({
+            payer: payer.toBase58(),
+            traderWallet: payer.toBase58(),
+            traderAccount: compiled.traderAccount,
+            traderConditionalOrders: condOrdersAddr,
+            capacity: 32,
+          })
+        )
+      )
+    }
+  }
+
+  const { blockhash, lastValidBlockHeight } = await conn.getLatestBlockhash('confirmed')
+  const msg = new TransactionMessage({
+    payerKey: payer,
+    recentBlockhash: blockhash,
+    instructions: [
+      ComputeBudgetProgram.setComputeUnitLimit({ units: 450_000 }),
+      ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 15_000 }),
+      ...extraPreIxs,
+      ...compiled.web3Ixs,
+    ],
+  }).compileToV0Message()
+
+  return {
+    transaction: new VersionedTransaction(msg),
+    blockhash,
+    lastValidBlockHeight,
+    compiled,
+  }
+}
+
+export async function buildAtomicPairDevnetTx({
+  account,
+  marketA,
+  marketB,
+  plan,
+  action = 'open',
+  sessionDay = 1,
+  connection: externalConn = null,
+}) {
+  const payer = new PublicKey(String(account || '').trim())
+  if (!plan?.valid) throw new Error(plan?.error || 'Invalid pair')
+
+  const compiled = await compileAtomicPairInstructions({
+    authorityAddress: payer.toBase58(),
+    marketA,
+    marketB,
+    plan,
+    action,
+  })
+
+  const memoPayload = {
+    app: 'TargetsFi:TargetPerp:v2',
+    ref: PHOENIX_REFERRAL_CODE,
+    act: action,
+    mode: plan.executionStyle,
+    day: sessionDay,
+    pair: `${plan.legA.symbol}/${plan.legB.symbol}`,
+    volUsd: Number(plan.exactTotalVolumeUsd.toFixed(2)),
+    vwapBps: Number(plan.vwapImpactBps.toFixed(2)),
+    tpUsd: Number(plan.netTpPnlUsd.toFixed(2)),
+    phxIxs: compiled.phoenixIxCount,
+    phxBytes: compiled.wireBytesLength,
+    ts: Math.floor(Date.now() / 1000),
+  }
+
+  const memoBytes = new TextEncoder().encode(JSON.stringify(memoPayload))
+  const conn = externalConn || new Connection(DEVNET_RPC_URL, 'confirmed')
+  const { blockhash, lastValidBlockHeight } = await conn.getLatestBlockhash('confirmed')
+
+  const msg = new TransactionMessage({
+    payerKey: payer,
+    recentBlockhash: blockhash,
+    instructions: [
+      ComputeBudgetProgram.setComputeUnitLimit({ units: 180_000 }),
+      SystemProgram.transfer({ fromPubkey: payer, toPubkey: payer, lamports: 0 }),
+      new TransactionInstruction({
+        programId: SPL_MEMO_PROGRAM_ID,
+        keys: [{ pubkey: payer, isSigner: true, isWritable: false }],
+        data: memoBytes,
+      }),
+    ],
+  }).compileToV0Message()
+
+  return {
+    transaction: new VersionedTransaction(msg),
+    blockhash,
+    lastValidBlockHeight,
+    compiled,
+    memoPayload,
+  }
+}
+
+// ── 8. Microstructure: L2 DOM + HVN + Heavy Absorption ────────────────────────
+
+export async function fetchMarketMicrostructure(symbol) {
+  const client = getPhoenixClient()
+  const [obRes, fillsRes] = await Promise.allSettled([
+    client.api.orderbook().getOrderbook(symbol),
+    client.api.trades().getMarketFills(symbol, { limit: 100 }),
+  ])
+
+  const ob = obRes.status === 'fulfilled' ? obRes.value : null
+  const rawBids = (ob?.bids || []).slice(0, 12).map((l) => [Number(l[0]), Number(l[1])]).filter((l) => l[0] > 0 && l[1] > 0)
+  const rawAsks = (ob?.asks || []).slice(0, 12).map((l) => [Number(l[0]), Number(l[1])]).filter((l) => l[0] > 0 && l[1] > 0)
+
+  const bestBid = rawBids[0]?.[0] || 0
+  const bestAsk = rawAsks[0]?.[0] || 0
+  const mid = bestBid > 0 && bestAsk > 0 ? (bestBid + bestAsk) / 2 : Number(ob?.mid) || 0
+
+  const allQtys = [...rawBids, ...rawAsks].map((l) => l[1]).sort((a, b) => a - b)
+  const medianQty = allQtys.length > 0 ? allQtys[Math.floor(allQtys.length / 2)] : 0
+  const maxBookQty = allQtys.length > 0 ? allQtys[allQtys.length - 1] : 1
+
+  let cumBidUsd = 0
+  const bids = rawBids.map(([px, qty]) => {
+    const usd = px * qty
+    cumBidUsd += usd
+    return {
+      price: px,
+      qty,
+      usd,
+      cumUsd: cumBidUsd,
+      barPct: Math.min(100, (qty / maxBookQty) * 100),
+      isWall: medianQty > 0 && qty >= medianQty * 2.2,
+    }
+  })
+
+  let cumAskUsd = 0
+  const asks = rawAsks.map(([px, qty]) => {
+    const usd = px * qty
+    cumAskUsd += usd
+    return {
+      price: px,
+      qty,
+      usd,
+      cumUsd: cumAskUsd,
+      barPct: Math.min(100, (qty / maxBookQty) * 100),
+      isWall: medianQty > 0 && qty >= medianQty * 2.2,
+    }
+  })
+
+  const obiDenom = cumBidUsd + cumAskUsd
+  const obiPct = obiDenom > 0 ? ((cumBidUsd - cumAskUsd) / obiDenom) * 100 : 0
+
+  // HVN + Heavy Absorption from live fills
+  const fills = fillsRes.status === 'fulfilled' ? (fillsRes.value?.data || []) : []
+  let buyVolUsd = 0
+  let sellVolUsd = 0
+  const parsedFills = []
+
+  for (const f of fills) {
+    const px = Number(f.price)
+    const bq = Math.abs(Number(f.baseQty))
+    const qq = Number(f.quoteQty)
+    if (!(px > 0 && bq > 0)) continue
+    const isBuy = qq < 0
+    const usd = Math.abs(qq) || px * bq
+    if (isBuy) buyVolUsd += usd
+    else sellVolUsd += usd
+    parsedFills.push({ px, bq, usd, isBuy })
+  }
+
+  // Bucket into 8 price bins for HVN histogram
+  let hvnBins = []
+  let pocPrice = mid
+  if (parsedFills.length > 0) {
+    const prices = parsedFills.map((f) => f.px)
+    const minP = Math.min(...prices)
+    const maxP = Math.max(...prices)
+    const binCount = 8
+    const step = maxP > minP ? (maxP - minP) / binCount : Math.max(mid * 0.001, 0.01)
+
+    const bins = Array.from({ length: binCount }, (_, idx) => ({
+      low: minP + idx * step,
+      high: minP + (idx + 1) * step,
+      mid: minP + (idx + 0.5) * step,
+      buyUsd: 0,
+      sellUsd: 0,
+      totalUsd: 0,
+    }))
+
+    for (const f of parsedFills) {
+      const idx = Math.min(binCount - 1, Math.max(0, Math.floor((f.px - minP) / step)))
+      if (f.isBuy) bins[idx].buyUsd += f.usd
+      else bins[idx].sellUsd += f.usd
+      bins[idx].totalUsd += f.usd
+    }
+
+    const maxBinUsd = Math.max(1, ...bins.map((b) => b.totalUsd))
+    const sortedVols = [...bins].map((b) => b.totalUsd).sort((a, b) => b - a)
+    const hvnThreshold = sortedVols[1] ?? sortedVols[0] ?? 0
+    const pocBin = bins.reduce((best, cur) => (cur.totalUsd > best.totalUsd ? cur : best), bins[0])
+    pocPrice = pocBin?.mid || mid
+
+    hvnBins = bins
+      .slice()
+      .reverse()
+      .map((b) => ({
+        ...b,
+        pctOfMax: Math.min(100, (b.totalUsd / maxBinUsd) * 100),
+        isHvn: b.totalUsd > 0 && b.totalUsd >= hvnThreshold,
+        isPoc: b === pocBin && b.totalUsd > 0,
+      }))
+  }
+
+  // Heavy Absorption signal: strong taker aggression absorbed by resting L2 wall
+  const topBidWall = bids.slice(0, 4).some((b) => b.isWall)
+  const topAskWall = asks.slice(0, 4).some((a) => a.isWall)
+  const totalFillUsd = buyVolUsd + sellVolUsd
+  const cvdDeltaUsd = buyVolUsd - sellVolUsd
+  const buyShare = totalFillUsd > 0 ? buyVolUsd / totalFillUsd : 0.5
+
+  let absorptionState = 'BALANCED'
+  let absorptionLabel = 'Balanced Flow'
+  let absorptionIntensity = Math.round(Math.abs(buyShare - 0.5) * 200)
+
+  if (sellVolUsd > buyVolUsd * 1.35 && (topBidWall || obiPct > 12)) {
+    absorptionState = 'SELL_ABSORPTION'
+    absorptionLabel = 'Heavy Bid Absorption (Soporte)'
+    absorptionIntensity = Math.min(100, Math.round((sellVolUsd / Math.max(1, totalFillUsd)) * 100))
+  } else if (buyVolUsd > sellVolUsd * 1.35 && (topAskWall || obiPct < -12)) {
+    absorptionState = 'BUY_ABSORPTION'
+    absorptionLabel = 'Heavy Ask Absorption (Techo)'
+    absorptionIntensity = Math.min(100, Math.round((buyVolUsd / Math.max(1, totalFillUsd)) * 100))
+  }
+
+  return {
+    symbol,
+    mid,
+    bestBid,
+    bestAsk,
+    bids,
+    asks,
+    cumBidUsd,
+    cumAskUsd,
+    obiPct: Number(obiPct.toFixed(1)),
+    hvnBins,
+    pocPrice,
+    cvdDeltaUsd: Number(cvdDeltaUsd.toFixed(0)),
+    buyVolUsd: Number(buyVolUsd.toFixed(0)),
+    sellVolUsd: Number(sellVolUsd.toFixed(0)),
+    absorptionState,
+    absorptionLabel,
+    absorptionIntensity,
+  }
+}
+
+// ── 9. Live Phoenix Trader Account State, CancelAll & Pre-Flight Sim ──────────
+
+export async function fetchLivePhoenixAccountState(authorityAddress) {
+  const cleanAddr = String(authorityAddress || '').trim()
+  if (!cleanAddr) return null
+
+  const client = getPhoenixClient()
+  const traderAccount = await client.pda.getTraderAddress({
+    authority: cleanAddr,
+    traderPdaIndex: 0,
+    subaccountIndex: 0,
+  })
+
+  // V1TradersClient.getTraderStateSnapshot expects the wallet `authority`, NOT the derived PDA!
+  const snapRes = await client.api.traders().getTraderStateSnapshot(cleanAddr).catch(() => null)
+  const snapshot = snapRes?.snapshot || null
+  const isInitialized = Boolean(snapshot && snapshot.capabilities?.state !== 'uninitialized')
+  const sub = Array.isArray(snapshot?.subaccounts) && snapshot.subaccounts.length > 0
+    ? snapshot.subaccounts[0]
+    : null
+
+  const toUsd = (v) => {
+    const n = Number(v)
+    if (!Number.isFinite(n)) return 0
+    return Math.abs(n) > 10_000_000 ? n / 1_000_000 : n
+  }
+
+  const equityUsd = toUsd(sub?.totalEquity ?? sub?.equity ?? sub?.accountValue ?? 0)
+  const freeCollateralUsd = toUsd(sub?.freeCollateral ?? sub?.availableCollateral ?? sub?.collateral ?? 0)
+  const marginUsedUsd = toUsd(sub?.initialMarginRequirement ?? sub?.marginUsed ?? 0)
+  const unrealizedPnlUsd = toUsd(sub?.unrealizedPnl ?? 0)
+
+  const openPositions = Array.isArray(sub?.positions)
+    ? sub.positions
+      .filter((p) => Math.abs(Number(p.baseLots ?? p.size ?? p.positionSize ?? 0)) > 0)
+      .map((p) => {
+        const entryPx = Number(p.entryPrice ?? p.avgEntryPrice ?? 0)
+        const markPx = Number(p.markPrice ?? 0)
+        const uPnl = toUsd(p.unrealizedPnl ?? 0)
+        return {
+          symbol: p.symbol || p.marketSymbol || String(p.assetId ?? ''),
+          side: Number(p.baseLots ?? p.size ?? 0) >= 0 ? 'LONG' : 'SHORT',
+          size: Math.abs(Number(p.baseLots ?? p.size ?? p.positionSize ?? 0)),
+          entryPx,
+          entryPrice: entryPx,
+          markPx,
+          markPrice: markPx,
+          unrealizedPnlUsd: uPnl,
+          unrealizedPnl: uPnl,
+          liqPx: Number(p.liquidationPrice ?? 0),
+        }
+      })
+    : []
+
+  const openOrders = Array.isArray(sub?.openOrders)
+    ? sub.openOrders.map((o) => ({
+      symbol: o.symbol || o.marketSymbol || '',
+      side: o.side || '',
+      price: Number(o.price ?? 0),
+      size: Number(o.size ?? o.remainingSize ?? 0),
+      orderId: String(o.orderSequenceNumber ?? o.clientOrderId ?? ''),
+    }))
+    : []
+
+  return {
+    traderAccount,
+    initialized: isInitialized,
+    equityUsd: Number(equityUsd.toFixed(2)),
+    freeCollateralUsd: Number(freeCollateralUsd.toFixed(2)),
+    marginUsedUsd: Number(marginUsedUsd.toFixed(2)),
+    unrealizedPnlUsd: Number(unrealizedPnlUsd.toFixed(2)),
+    openPositions,
+    openOrders,
+  }
+}
+
+/**
+ * Public Read-Only Phoenix Perps Wallet Sync for TradingJournal.vue (`auth: false`).
+ * Fetches fills from both `getTraderTradesHistory(authority)` and `getTraderTradeHistoryV2(traderPda)`,
+ * plus live subaccount state & per-market PnL!
+ */
+export async function fetchPhoenixWalletJournalSync(authorityAddress) {
+  const cleanAddr = String(authorityAddress || '').trim()
+  if (!cleanAddr) throw new Error('Solana address required')
+
+  const client = getPhoenixClient()
+  const traderAccount = await client.pda.getTraderAddress({
+    authority: cleanAddr,
+    traderPdaIndex: 0,
+    subaccountIndex: 0,
+  })
+
+  const [histV1Res, histV2Res, stateSnap, marketPnlRes] = await Promise.allSettled([
+    client.api.trades().getTraderTradesHistory(cleanAddr, { limit: 200 }),
+    client.api.trades().getTraderTradeHistoryV2(traderAccount, { limit: 200 }),
+    fetchLivePhoenixAccountState(cleanAddr),
+    client.api.traders().getTraderMarketPnl(traderAccount),
+  ])
+
+  const v1Rows = histV1Res.status === 'fulfilled' && Array.isArray(histV1Res.value?.data) ? histV1Res.value.data : []
+  const v2Rows = histV2Res.status === 'fulfilled' && Array.isArray(histV2Res.value?.data) ? histV2Res.value.data : []
+  const rawFills = v2Rows.length > 0 ? v2Rows : v1Rows
+
+  const seenIds = new Set()
+  const journalTrades = []
+  let totalVolumeUsd = 0
+  let netPnlUsd = 0
+  let wins = 0
+  let decided = 0
+
+  rawFills.forEach((f, idx) => {
+    const sig = String(f.signature || f.transactionSignature || f.txSignature || f.fillId || `fill_${idx}`)
+    const sym = String(f.marketSymbol || f.symbol || 'SOL').toUpperCase()
+    const id = f.fillId ? `phx_${String(f.fillId)}` : `phx_${sig.slice(0, 16)}_${sym}_${idx}`
+    if (seenIds.has(id)) return
+    seenIds.add(id)
+
+    const px = Math.abs(Number(f.price ?? f.fillPrice ?? 0))
+    const baseLotsDelta = Number(f.baseLotsDelta ?? 0)
+    const baseQtySigned = Number(f.baseQty ?? f.size ?? f.filledSize ?? 0) || (baseLotsDelta / 100)
+    const baseQty = Math.abs(baseQtySigned)
+    const vqLotsDelta = Math.abs(Number(f.virtualQuoteLotsDelta ?? 0))
+    const quoteQty = Math.abs(Number(f.quoteQty ?? 0)) || (vqLotsDelta > 0 ? vqLotsDelta / 10_000 : px * baseQty)
+    const feeUsd = Math.abs(Number(f.fees ?? f.fee ?? f.feeUsdc ?? f.quoteFee ?? 0))
+    const rawRealized = Number(f.realizedPnl ?? f.pnl ?? f.closedPnl ?? 0)
+    const pnl = Number.isFinite(rawRealized) ? rawRealized - feeUsd : -feeUsd
+
+    const sideStr = String(f.side || f.instructionType || '').toUpperCase()
+    const direction = sideStr.includes('SELL') || sideStr.includes('ASK') || sideStr.includes('SHORT') || baseQtySigned < 0
+      ? 'SHORT'
+      : 'LONG'
+
+    const tsRaw = Number(f.timestamp ?? f.blockTime ?? Date.now())
+    const tsMs = Number.isFinite(tsRaw) ? (tsRaw > 1e12 ? tsRaw : tsRaw * 1000) : Date.now()
+
+    totalVolumeUsd += quoteQty
+    netPnlUsd += pnl
+    if (Math.abs(pnl) > 1e-6) {
+      decided += 1
+      if (pnl > 0) wins += 1
+    }
+
+    journalTrades.push({
+      id,
+      timestamp: tsMs,
+      date: tsMs,
+      asset: `${sym}-PERP`,
+      direction,
+      entryPrice: px || 0,
+      exitPrice: px || 0,
+      sizeUsd: Number(Math.max(0, quoteQty).toFixed(2)),
+      pnl: Number(pnl.toFixed(2)),
+      feesUsd: Number(feeUsd.toFixed(4)),
+      roi: quoteQty > 0 ? Number(((pnl / quoteQty) * 100).toFixed(2)) : 0,
+      rr: pnl > 0 ? 1.5 : pnl < 0 ? -1.0 : 0,
+      setup: f.liquidity ? `Phoenix ${String(f.liquidity).toUpperCase()}` : 'Phoenix Perps CLOB',
+      source: 'phoenix-clob',
+      wallet: cleanAddr,
+      txSignature: sig,
+    })
+  })
+
+  // If trader has market PnL series even when recent fills list is empty, aggregate total PnL
+  if (journalTrades.length === 0 && marketPnlRes.status === 'fulfilled' && Array.isArray(marketPnlRes.value)) {
+    for (const m of marketPnlRes.value) {
+      const p = Number(m?.realizedPnl ?? m?.totalPnl ?? 0)
+      if (Number.isFinite(p)) netPnlUsd += p
+    }
+  }
+
+  const acct = stateSnap.status === 'fulfilled' ? stateSnap.value : null
+  const winRatePct = decided > 0 ? Number(((wins / decided) * 100).toFixed(1)) : 0
+
+  return {
+    wallet: cleanAddr,
+    traderAccount,
+    initialized: Boolean(acct?.initialized || journalTrades.length > 0),
+    equityUsd: acct?.equityUsd ?? 0,
+    freeCollateralUsd: acct?.freeCollateralUsd ?? 0,
+    openPositionsCount: acct?.openPositions?.length ?? 0,
+    phoenixTradesCount: journalTrades.length,
+    totalVolumeUsd: Number(totalVolumeUsd.toFixed(2)),
+    netPnlUsd: Number(netPnlUsd.toFixed(2)),
+    winRatePct,
+    trades: journalTrades,
+  }
+}
+
+export async function buildCancelAllOrdersTx({ account, symbol, connection: externalConn = null }) {
+  const payer = new PublicKey(String(account || '').trim())
+  const client = getPhoenixClient()
+  const cancelIx = await client.ixs.buildCancelAll({
+    authority: payer.toBase58(),
+    symbol,
+  })
+  const conn = externalConn || new Connection(MAINNET_RPC_URL, 'confirmed')
+  const { blockhash, lastValidBlockHeight } = await conn.getLatestBlockhash('confirmed')
+  const msg = new TransactionMessage({
+    payerKey: payer,
+    recentBlockhash: blockhash,
+    instructions: [
+      ComputeBudgetProgram.setComputeUnitLimit({ units: 150_000 }),
+      kitInstructionToWeb3(cancelIx),
+    ],
+  }).compileToV0Message()
+
+  return {
+    transaction: new VersionedTransaction(msg),
+    blockhash,
+    lastValidBlockHeight,
+  }
+}
+
+export async function simulateMainnetTransaction(transaction, externalConn = null) {
+  const conn = externalConn || new Connection(MAINNET_RPC_URL, 'confirmed')
+  const sim = await conn.simulateTransaction(transaction, {
+    replaceRecentBlockhash: true,
+    sigVerify: false,
+  })
+  return {
+    ok: !sim?.value?.err,
+    err: sim?.value?.err || null,
+    unitsConsumed: sim?.value?.unitsConsumed || 0,
+    logs: sim?.value?.logs || [],
+  }
+}

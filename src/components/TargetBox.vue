@@ -1,0 +1,1078 @@
+<template>
+  <section id="target-perp-terminal" class="min-h-screen w-full bg-[#090B0F] text-white pb-24 md:pb-12">
+    <div class="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-5 space-y-4">
+
+      <!-- Top Market & Account Header Bar (Aevo Style) -->
+      <header class="rounded-2xl bg-[#10131A] border border-white/[0.08] px-4 py-3 flex flex-wrap items-center justify-between gap-4">
+        <div class="flex items-center gap-3">
+          <div class="flex items-center -space-x-2">
+            <CoinIcon :symbol="longSymbol" size-class="w-8 h-8 ring-2 ring-[#10131A]" />
+            <CoinIcon :symbol="shortSymbol" size-class="w-8 h-8 ring-2 ring-[#10131A]" />
+          </div>
+          <div>
+            <div class="flex items-center gap-2">
+              <span class="text-sm font-bold text-white">{{ longSymbol }} / {{ shortSymbol }}</span>
+              <span class="px-1.5 py-0.5 rounded bg-emerald-500/15 text-[10px] font-mono text-emerald-300 font-semibold">
+                Delta-Neutral ≈ $0
+              </span>
+            </div>
+            <div class="text-[11px] text-zinc-400">Market Delta · Statistical Pairs on Phoenix CLOB</div>
+          </div>
+        </div>
+
+        <!-- Live Telemetry Strip -->
+        <div class="flex flex-wrap items-center gap-5 text-xs font-mono tabular-nums">
+          <div>
+            <span class="text-[10px] text-zinc-500 font-sans block">Spread Dev</span>
+            <span :class="liveResidualPct >= 0 ? 'text-emerald-400' : 'text-rose-400'" class="font-bold">
+              {{ liveResidualPct >= 0 ? '+' : '' }}{{ liveResidualPct.toFixed(2) }}%
+            </span>
+          </div>
+          <div>
+            <span class="text-[10px] text-zinc-500 font-sans block">Z-Score</span>
+            <span class="font-bold text-amber-300">{{ zScore >= 0 ? '+' : '' }}{{ zScore.toFixed(2) }}σ</span>
+          </div>
+          <div>
+            <span class="text-[10px] text-zinc-500 font-sans block">OU Ï„â‚/â‚‚</span>
+            <span class="text-zinc-200">{{ (telemetry?.stats?.halfLifeHours ?? 12).toFixed(1) }}h</span>
+          </div>
+          <div>
+            <span class="text-[10px] text-zinc-500 font-sans block">Net Account Delta</span>
+            <span class="text-zinc-200">{{ accountNetDeltaUsd !== null ? `${accountNetDeltaUsd >= 0 ? '+' : ''}$${Math.round(accountNetDeltaUsd).toLocaleString()}` : 'â€”' }}</span>
+          </div>
+          <div>
+            <span class="text-[10px] text-zinc-500 font-sans block">Equity Phoenix</span>
+            <span class="text-zinc-200">{{ accountState?.initialized ? `$${accountState.equityUsd.toFixed(2)}` : 'â€”' }}</span>
+          </div>
+          <div>
+            <span class="text-[10px] text-zinc-500 font-sans block">Free</span>
+            <span class="text-emerald-400">{{ accountState?.initialized ? `$${accountState.freeCollateralUsd.toFixed(2)}` : 'â€”' }}</span>
+          </div>
+        </div>
+
+        <!-- Share Action -->
+        <div class="flex items-center gap-2 ml-auto flex-wrap">
+          <button
+            @click="shareActiveSetup"
+            class="h-8 px-3 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-[11px] font-semibold text-zinc-200 transition-colors"
+          >
+            {{ copiedShare ? 'Copied' : 'Share' }}
+          </button>
+        </div>
+      </header>
+
+      <!-- Direct Non-Custodial Deposit Notice (if connected & $0 balance) -->
+      <div
+        v-if="protocolStore.walletAddress && effectiveEquityUsd <= 0"
+        class="rounded-xl bg-[#10131A] border border-amber-500/25 px-4 py-2.5 flex items-center justify-between gap-3 flex-wrap text-xs"
+      >
+        <span class="text-zinc-300">
+          No collateral detected in your Phoenix Mainnet PDA. Deposit USDC directly from your wallet to trade delta-neutral pairs.
+        </span>
+        <div class="flex items-center gap-2 shrink-0">
+          <button
+            v-if="referralState !== 'active'"
+            @click="activateMyReferral"
+            :disabled="referralBusy"
+            class="px-3 py-1 rounded-lg bg-white/[0.08] hover:bg-white/[0.14] text-white font-semibold text-[11px] transition-colors"
+          >
+            {{ referralBusy ? 'Linking...' : 'Link 0 Gas' }}
+          </button>
+          <button
+            @click="protocolStore.openFundsModal('deposit')"
+            class="px-3 py-1 rounded-lg bg-emerald-400 hover:bg-emerald-300 text-[#090B0F] font-bold text-[11px] transition-colors"
+          >
+            Deposit USDC
+          </button>
+        </div>
+      </div>
+
+      <!-- PRO TERMINAL (Top 5 Market Row + 2-Col Split) -->
+      <div class="space-y-4">
+        <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
+          <button
+            v-for="preset in CURATED_PAIR_PRESETS"
+            :key="preset.id"
+            @click="selectPreset(preset)"
+            class="p-3.5 rounded-2xl border text-left transition-all"
+            :class="activePresetId === preset.id
+              ? 'bg-[#151A26] border-sky-400/70 text-white'
+              : 'bg-[#10131A] border-white/[0.07] text-zinc-400 hover:border-white/[0.18]'"
+          >
+            <div class="flex items-center justify-between gap-1">
+              <div class="flex items-center gap-2 min-w-0">
+                <div class="flex items-center -space-x-1.5 shrink-0">
+                  <CoinIcon :symbol="preset.longSym" size-class="w-5 h-5 ring-1 ring-[#10131A]" />
+                  <CoinIcon :symbol="preset.shortSym" size-class="w-5 h-5 ring-1 ring-[#10131A]" />
+                </div>
+                <span class="text-sm font-bold text-white truncate">{{ preset.longSym }} / {{ preset.shortSym }}</span>
+              </div>
+              <span v-if="bestSetupId === preset.id" class="px-1.5 py-0.5 rounded bg-amber-400/20 text-amber-300 text-[9.5px] font-bold">EDGE</span>
+            </div>
+            <div class="flex items-center justify-between mt-1.5 gap-1">
+              <span class="text-[11px] text-zinc-500 truncate">{{ preset.tag }}</span>
+              <span v-if="pairScanMap[preset.id]" class="text-[11px] font-mono tabular-nums" :class="pairScanMap[preset.id].absZ >= 0.9 ? 'text-emerald-400' : 'text-zinc-400'">
+                {{ pairScanMap[preset.id].signalLabel }}
+              </span>
+            </div>
+          </button>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          <!-- Left Column: Chart + Microstructure + Diagnostics -->
+          <div class="lg:col-span-7 space-y-5">
+            <div class="rounded-2xl bg-[#10131A] border border-white/[0.08] p-5 space-y-4">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="inline-flex p-0.5 rounded-lg bg-[#090B0F] border border-white/[0.08]">
+                  <button
+                    @click="chartTab = 'spread'"
+                    class="px-3 py-1 rounded-md text-xs font-semibold transition-colors"
+                    :class="chartTab === 'spread' ? 'bg-indigo-500 text-white' : 'text-zinc-400 hover:text-white'"
+                  >
+                    Spread Z-Score
+                  </button>
+                  <button
+                    @click="chartTab = 'orderflow'"
+                    class="px-3 py-1 rounded-md text-xs font-semibold transition-colors"
+                    :class="chartTab === 'orderflow' ? 'bg-indigo-500 text-white' : 'text-zinc-400 hover:text-white'"
+                  >
+                    DOM L2 · HVN · Absorption
+                  </button>
+                </div>
+                <button @click="refreshPairData" :disabled="loadingPair" class="h-8 px-3 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] text-xs text-zinc-300">
+                  {{ loadingPair ? 'Sync...' : 'Sync L2' }}
+                </button>
+              </div>
+
+              <div v-if="chartTab === 'spread'" class="h-44 w-full rounded-xl bg-[#090B0F] border border-white/[0.06] p-3 flex items-center justify-center relative">
+                <svg v-if="chartGeometry" viewBox="0 0 600 150" class="w-full h-full overflow-visible">
+                  <line x1="0" :y1="chartGeometry.upper2Y" x2="600" :y2="chartGeometry.upper2Y" stroke="rgba(244,63,94,0.28)" stroke-dasharray="4 4" stroke-width="1" />
+                  <line x1="0" :y1="chartGeometry.zeroY" x2="600" :y2="chartGeometry.zeroY" stroke="rgba(255,255,255,0.28)" stroke-dasharray="3 3" stroke-width="1.2" />
+                  <line x1="0" :y1="chartGeometry.lower2Y" x2="600" :y2="chartGeometry.lower2Y" stroke="rgba(16,185,129,0.28)" stroke-dasharray="4 4" stroke-width="1" />
+                  <path :d="chartGeometry.linePath" fill="none" stroke="#34d399" stroke-width="2.2" stroke-linecap="round" />
+                  <circle :cx="chartGeometry.lastX" :cy="chartGeometry.lastY" r="4" fill="#34d399" />
+                </svg>
+                <span v-else class="text-xs text-zinc-500">Syncing 1h cointegration...</span>
+              </div>
+
+              <div v-else class="rounded-xl bg-[#090B0F] border border-white/[0.06] p-3.5 space-y-3">
+                <div class="flex items-center justify-between">
+                  <div class="inline-flex p-0.5 rounded-lg bg-[#10131A] border border-white/[0.08]">
+                    <button @click="activeMicroLeg = 'A'" class="px-2.5 py-1 rounded-md text-[11px] font-bold" :class="activeMicroLeg === 'A' ? 'bg-emerald-500/20 text-emerald-300' : 'text-zinc-400'">LONG {{ longSymbol }}</button>
+                    <button @click="activeMicroLeg = 'B'" class="px-2.5 py-1 rounded-md text-[11px] font-bold" :class="activeMicroLeg === 'B' ? 'bg-rose-500/20 text-rose-300' : 'text-zinc-400'">SHORT {{ shortSymbol }}</button>
+                  </div>
+                  <span v-if="activeMicro" class="text-[11px] font-mono text-zinc-400">
+                    OBI <strong class="text-white">{{ activeMicro.obiPct }}%</strong> · POC <strong class="text-amber-300">${{ activeMicro.pocPrice.toFixed(2) }}</strong>
+                  </span>
+                </div>
+                <div v-if="activeMicro" class="grid grid-cols-1 md:grid-cols-2 gap-3 text-[11px] font-mono tabular-nums">
+                  <div class="space-y-0.5">
+                    <div v-for="(ask, i) in activeMicro.asks.slice(0, 5).slice().reverse()" :key="`pa-${i}`" class="flex justify-between px-2 py-0.5 rounded bg-rose-500/10">
+                      <span class="text-rose-400">${{ ask.price.toFixed(2) }}</span>
+                      <span class="text-zinc-200">{{ ask.qty.toFixed(2) }}</span>
+                    </div>
+                    <div class="flex justify-between px-2 py-0.5 bg-white/[0.04] rounded text-[10px]">
+                      <span class="text-zinc-400">MID</span>
+                      <span class="font-bold text-white">${{ activeMicro.mid.toFixed(2) }}</span>
+                    </div>
+                    <div v-for="(bid, i) in activeMicro.bids.slice(0, 5)" :key="`pb-${i}`" class="flex justify-between px-2 py-0.5 rounded bg-emerald-500/10">
+                      <span class="text-emerald-400">${{ bid.price.toFixed(2) }}</span>
+                      <span class="text-zinc-200">{{ bid.qty.toFixed(2) }}</span>
+                    </div>
+                  </div>
+                  <div class="space-y-1">
+                    <div v-for="(bin, i) in activeMicro.hvnBins" :key="`ph-${i}`" class="relative flex justify-between px-2 py-0.5 rounded bg-white/[0.02] overflow-hidden">
+                      <div class="absolute inset-y-0 left-0" :class="bin.isPoc ? 'bg-amber-400/25' : 'bg-emerald-400/20'" :style="{ width: bin.pctOfMax + '%' }"></div>
+                      <span class="relative text-zinc-300">${{ bin.mid.toFixed(2) }}</span>
+                      <span class="relative text-zinc-200">${{ Math.round(bin.totalUsd).toLocaleString() }}</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 4 Diagnostics -->
+              <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 font-mono tabular-nums">
+                <div class="p-3 rounded-xl bg-[#090B0F] border border-white/[0.06]">
+                  <span class="text-[11px] font-sans text-zinc-500 block">OU Half-Life</span>
+                  <span class="text-sm font-bold text-white">{{ (telemetry?.stats?.halfLifeHours ?? 12).toFixed(1) }}h</span>
+                </div>
+                <div class="p-3 rounded-xl bg-[#090B0F] border border-white/[0.06]">
+                  <span class="text-[11px] font-sans text-zinc-500 block">TP Reversion</span>
+                  <span class="text-sm font-bold text-emerald-400">+{{ p.requiredSpreadReversionPct.toFixed(2) }}%</span>
+                </div>
+                <div class="p-3 rounded-xl bg-[#090B0F] border border-white/[0.06]">
+                  <span class="text-[11px] font-sans text-zinc-500 block">VWAP Impact</span>
+                  <span class="text-sm font-bold text-white">{{ p.vwapImpactBps.toFixed(1) }} bps</span>
+                </div>
+                <div class="p-3 rounded-xl bg-[#090B0F] border border-white/[0.06]">
+                  <span class="text-[11px] font-sans text-zinc-500 block">Net Carry</span>
+                  <span class="text-sm font-bold" :class="p.netCarryAprOnMarginPct >= 0 ? 'text-emerald-400' : 'text-rose-400'">
+                    {{ p.netCarryAprOnMarginPct >= 0 ? '+' : '' }}{{ p.netCarryAprOnMarginPct.toFixed(1) }}%
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right Column: Sticky Execution Panel -->
+          <aside class="lg:col-span-5 rounded-2xl bg-[#10131A] border border-white/[0.08] p-5 space-y-4 lg:sticky lg:top-6">
+            <div class="flex items-center justify-between">
+              <h2 class="text-sm font-bold text-white">{{ longSymbol }} / {{ shortSymbol }}</h2>
+              <span class="text-xs font-mono text-emerald-400">+${{ currentDayTargetUsd.toFixed(2) }} Today</span>
+            </div>
+
+            <div class="grid grid-cols-2 gap-2 p-1 rounded-xl bg-[#090B0F] border border-white/[0.08]">
+              <button @click="setInverted(false)" class="h-10 rounded-lg text-xs font-bold transition-colors" :class="!isInverted ? 'bg-emerald-400 text-[#090B0F]' : 'text-zinc-400 hover:text-white'">
+                Long {{ basePreset.longSym }} / Short {{ basePreset.shortSym }}
+              </button>
+              <button @click="setInverted(true)" class="h-10 rounded-lg text-xs font-bold transition-colors" :class="isInverted ? 'bg-rose-500 text-white' : 'text-zinc-400 hover:text-white'">
+                Long {{ basePreset.shortSym }} / Short {{ basePreset.longSym }}
+              </button>
+            </div>
+
+            <div>
+              <label class="text-xs text-zinc-400 block mb-1.5">Allocated Collateral (Mainnet)</label>
+              <div class="h-10 px-3 rounded-xl bg-[#090B0F] border border-white/[0.1] flex items-center justify-between text-sm font-bold font-mono text-white tabular-nums">
+                <span>${{ allocatedCapitalUsd.toFixed(2) }} USDC</span>
+                <span class="text-[11px] text-zinc-500 font-normal">{{ Math.round(allocationPct * 100) }}%</span>
+              </div>
+              <div class="grid grid-cols-4 gap-1.5 mt-2">
+                <button
+                  v-for="pct in [0.25, 0.5, 0.75, 1.0]"
+                  :key="pct"
+                  @click="setCapitalPct(pct)"
+                  class="py-1 rounded-lg border text-[11px] font-mono transition-colors"
+                  :class="allocationPct === pct ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200' : 'bg-[#090B0F] border-white/[0.08] text-zinc-300'"
+                >
+                  {{ (pct * 100).toFixed(0) }}%
+                </button>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-4 gap-1.5">
+              <button v-for="lv in [2, 3, 4, 5]" :key="lv" @click="leverage = lv" class="py-2 rounded-xl border text-xs font-bold font-mono" :class="leverage === lv ? 'bg-indigo-500/20 border-indigo-400 text-indigo-300' : 'bg-[#090B0F] border-white/[0.08] text-zinc-400'">
+                {{ lv }}x
+              </button>
+            </div>
+
+            <div class="grid grid-cols-2 gap-2">
+              <button @click="executionStyle = 'fok'" class="py-2 px-3 rounded-xl border text-xs font-semibold" :class="executionStyle === 'fok' ? 'bg-emerald-500/15 border-emerald-400/50 text-emerald-300' : 'bg-[#090B0F] border-white/[0.08] text-zinc-400'">Atomic FOK</button>
+              <button @click="executionStyle = 'maker'" class="py-2 px-3 rounded-xl border text-xs font-semibold" :class="executionStyle === 'maker' ? 'bg-white/[0.1] border-white/30 text-white' : 'bg-[#090B0F] border-white/[0.08] text-zinc-400'">Post-Only</button>
+            </div>
+
+            <div v-if="!p.tradeableSignal" class="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200 space-y-2">
+              <div>{{ p.signalGateReason || 'No active statistical signal (|Z| < 1.5σ).' }}</div>
+              <label class="flex items-center gap-2 text-[11px] text-zinc-300 cursor-pointer select-none">
+                <input v-model="proOverride" type="checkbox" class="rounded border-white/20 bg-[#090B0F]" />
+                <span>Force discretionary execution (Override RiskGate)</span>
+              </label>
+            </div>
+
+            <div v-if="statusMessage" class="p-3 rounded-xl border text-xs flex items-center justify-between gap-2" :class="statusMessage.kind === 'error' ? 'bg-rose-500/10 border-rose-500/30 text-rose-300' : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'">
+              <span class="truncate">{{ statusMessage.text }}</span>
+              <a v-if="statusMessage.url" :href="statusMessage.url" target="_blank" rel="noopener noreferrer" class="underline font-bold shrink-0 text-white">View ↗</a>
+            </div>
+
+            <button
+              v-if="effectiveEquityUsd <= 0"
+              @click="protocolStore.openFundsModal('deposit')"
+              class="w-full h-11 rounded-xl bg-amber-400/15 hover:bg-amber-400/25 border border-amber-400/50 text-amber-200 text-sm font-bold transition-colors"
+            >
+              Deposit Funds (Mainnet USDC)
+            </button>
+            <button
+              v-else
+              @click="executeAtomicPair"
+              :disabled="busy || !p.valid"
+              class="w-full h-11 rounded-xl bg-emerald-400 hover:bg-emerald-300 disabled:opacity-45 text-[#090B0F] text-sm font-bold"
+            >
+              {{ busy ? 'Processing...' : !p.valid ? 'No Active Signal (Wait)' : `Execute (${p.netTpPnlUsd >= 0 ? '+' : ''}$${p.netTpPnlUsd.toFixed(2)} est.)` }}
+            </button>
+            <button
+              v-if="effectiveEquityUsd > 0"
+              @click="simulateAtomicPairRpc"
+              :disabled="busy || !p.valid"
+              class="w-full h-9 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-xs font-semibold text-zinc-300"
+            >
+              Pre-Flight Simulation (Solana Mainnet)
+            </button>
+          </aside>
+        </div>
+      </div>
+
+      <!-- Bottom Tabbed Panel (Aevo Style: On-Chain Positions | Orders | Executions | 20-Day Plan) -->
+      <div class="rounded-2xl bg-[#10131A] border border-white/[0.08] overflow-hidden">
+        <div class="flex flex-wrap items-center justify-between gap-3 px-5 border-b border-white/[0.07]">
+          <div class="flex items-center gap-6 text-xs font-semibold overflow-x-auto">
+            <button
+              @click="bottomTab = 'positions'"
+              class="py-3.5 border-b-2 transition-colors whitespace-nowrap"
+              :class="bottomTab === 'positions' ? 'border-white text-white' : 'border-transparent text-zinc-500 hover:text-zinc-300'"
+            >
+              On-Chain Positions ({{ accountState?.openPositions?.length || 0 }})
+            </button>
+            <button
+              @click="bottomTab = 'orders'"
+              class="py-3.5 border-b-2 transition-colors whitespace-nowrap"
+              :class="bottomTab === 'orders' ? 'border-white text-white' : 'border-transparent text-zinc-500 hover:text-zinc-300'"
+            >
+              TP/SL Orders ({{ accountState?.openOrders?.length || 0 }})
+            </button>
+            <button
+              @click="bottomTab = 'executions'"
+              class="py-3.5 border-b-2 transition-colors whitespace-nowrap"
+              :class="bottomTab === 'executions' ? 'border-white text-white' : 'border-transparent text-zinc-500 hover:text-zinc-300'"
+            >
+              Executions ({{ executions.length }})
+            </button>
+            <button
+              @click="bottomTab = 'plan20'"
+              class="py-3.5 border-b-2 transition-colors whitespace-nowrap"
+              :class="bottomTab === 'plan20' ? 'border-white text-white' : 'border-transparent text-zinc-500 hover:text-zinc-300'"
+            >
+              20-Day Plan (D{{ currentDay }}/20)
+            </button>
+          </div>
+        </div>
+
+        <div class="p-5">
+          <!-- Tab 1: On-Chain Positions -->
+          <div v-if="bottomTab === 'positions'">
+            <div v-if="!accountState?.openPositions?.length" class="py-6 text-center text-xs text-zinc-500">
+              {{ protocolStore.walletAddress ? 'No open positions in Phoenix.' : 'Connect your wallet in the top header to view your Phoenix positions.' }}
+            </div>
+            <div v-else class="space-y-2">
+              <div
+                v-for="(pos, idx) in accountState.openPositions"
+                :key="idx"
+                class="p-3 rounded-xl bg-[#090B0F] border border-white/[0.06] flex flex-wrap items-center justify-between gap-3 text-xs font-mono tabular-nums"
+              >
+                <div class="flex items-center gap-3">
+                  <span class="px-2 py-0.5 rounded font-bold" :class="pos.side === 'LONG' ? 'bg-emerald-500/15 text-emerald-300' : 'bg-rose-500/15 text-rose-300'">
+                    {{ pos.side }} {{ pos.symbol }}
+                  </span>
+                  <span class="text-zinc-300">Size {{ pos.size.toFixed(3) }}</span>
+                  <span class="text-zinc-400">Entry ${{ formatPrice(pos.entryPrice) }}</span>
+                  <span class="text-zinc-400">Mark ${{ formatPrice(pos.markPrice) }}</span>
+                </div>
+                <span :class="pos.unrealizedPnl >= 0 ? 'text-emerald-400' : 'text-rose-400'" class="font-bold">
+                  {{ pos.unrealizedPnl >= 0 ? '+' : '' }}${{ pos.unrealizedPnl.toFixed(2) }}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tab 2: Open Orders -->
+          <div v-else-if="bottomTab === 'orders'">
+            <div v-if="!accountState?.openOrders?.length" class="py-6 text-center text-xs text-zinc-500">
+              No open orders in Phoenix.
+            </div>
+            <div v-else class="space-y-2">
+              <div
+                v-for="(ord, idx) in accountState.openOrders"
+                :key="idx"
+                class="p-3 rounded-xl bg-[#090B0F] border border-white/[0.06] flex items-center justify-between gap-3 text-xs font-mono tabular-nums"
+              >
+                <div class="flex items-center gap-3">
+                  <span class="font-bold text-white">{{ ord.symbol }}</span>
+                  <span :class="ord.side === 'BID' ? 'text-emerald-400' : 'text-rose-400'">{{ ord.side }}</span>
+                  <span>${{ formatPrice(ord.price) }} · {{ ord.size }}</span>
+                </div>
+                <button
+                  @click="cancelOrdersForSymbol(ord.symbol)"
+                  :disabled="busy"
+                  class="px-2.5 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 font-sans font-semibold"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tab 3: Session Executions -->
+          <div v-else-if="bottomTab === 'executions'">
+            <div v-if="executions.length === 0" class="py-6 text-center text-xs text-zinc-500">
+              No executions in this session yet.
+            </div>
+            <div v-else class="space-y-2">
+              <div
+                v-for="ex in executions"
+                :key="ex.id"
+                class="p-3 rounded-xl bg-[#090B0F] border border-white/[0.06] flex flex-wrap items-center justify-between gap-2 text-xs"
+              >
+                <div>
+                  <span class="font-bold text-white">Day {{ ex.day }} · {{ ex.longSym }}/{{ ex.shortSym }}</span>
+                  <span class="text-zinc-400 ml-2 font-mono text-[11px]">{{ ex.ixCount }} ixs · {{ ex.wireBytes }}B/1232B</span>
+                  <span
+                    v-if="!ex.closed && Math.abs(zScore) <= 0.35 && ex.longSym === longSymbol && ex.shortSym === shortSymbol"
+                    class="ml-2 px-2 py-0.5 rounded bg-emerald-400/20 text-emerald-300 font-bold text-[10px]"
+                  >
+                    CONVERGENCE READY (Z={{ zScore.toFixed(2) }}σ)
+                  </span>
+                </div>
+                <div class="flex items-center gap-2">
+                  <button
+                    v-if="!ex.closed"
+                    @click="closeAtomicPair(ex)"
+                    :disabled="busy"
+                    class="px-2.5 py-1 rounded-lg font-semibold transition-colors"
+                    :class="Math.abs(zScore) <= 0.35 && ex.longSym === longSymbol
+                      ? 'bg-emerald-400 text-[#090B0F] hover:bg-emerald-300'
+                      : 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300'"
+                  >
+                    Close Atomic Pair (+${{ ex.tpUsd.toFixed(2) }})
+                  </button>
+                  <span v-else class="text-emerald-400 font-bold">Closed · Day {{ ex.day }}</span>
+                  <a v-if="ex.solscanUrl" :href="ex.solscanUrl" target="_blank" rel="noopener noreferrer" class="underline text-zinc-300">Solscan ↗</a>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tab 4: 20-Day Compounding Plan -->
+          <div v-else class="space-y-3">
+            <div class="flex items-center justify-between text-xs">
+              <span class="text-zinc-400">
+                Session {{ currentDay }}/20 · Day 20 Target: <strong class="text-emerald-400">${{ compounding.finalEquityUsd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) }}</strong>
+              </span>
+              <button v-if="completedDays.length > 0" @click="resetCompoundingProgress" class="text-zinc-500 hover:text-zinc-300 underline">Reset</button>
+            </div>
+            <div class="grid grid-cols-5 sm:grid-cols-10 gap-1.5">
+              <button
+                v-for="row in compounding.rows"
+                :key="row.day"
+                @click="selectSessionDay(row.day)"
+                class="py-1.5 rounded-lg border text-center text-[11px] font-mono font-semibold tabular-nums"
+                :class="completedDays.includes(row.day)
+                  ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
+                  : currentDay === row.day
+                    ? 'bg-indigo-500/25 border-indigo-400 text-white'
+                    : 'bg-[#090B0F] border-white/[0.05] text-zinc-500 hover:text-zinc-300'"
+              >
+                D{{ row.day }}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </section>
+</template>
+
+<script setup>
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { Connection } from '@solana/web3.js'
+import CoinIcon from './CoinIcon.vue'
+import { useProtocolStore } from '../stores/protocol.js'
+import {
+  signAndSendMainnetTransaction,
+} from '../core/domain/SolanaWalletService.js'
+import { ensureWasmLoaded } from '../core/rust/targetsfiBridge.js'
+import {
+  fetchAllPhoenixPerpMarketsWithStats,
+} from '../core/phoenix/PhoenixNativeService.js'
+import {
+  CURATED_PAIR_PRESETS,
+  FALLBACK_MARKETS,
+  MAINNET_RPC_URL,
+  activatePhoenixReferral,
+  buildAtomicPairMainnetTx,
+  buildCancelAllOrdersTx,
+  checkPhoenixWalletReferral,
+  computeSyntheticPairPlan,
+  computeTargetPerpCompounding,
+  fetchLivePairTelemetry,
+  fetchLivePhoenixAccountState,
+  fetchMarketMicrostructure,
+  scanTop5PairsSnapshot,
+  simulateMainnetTransaction,
+} from '../core/phoenix/PhoenixPairEngine.js'
+
+const STORAGE_STATE_KEY = 'tfx_target_perp_v2_progress'
+
+const protocolStore = useProtocolStore()
+const mainnetConn = new Connection(MAINNET_RPC_URL, 'confirmed')
+const wasmReady = ref(false)
+let accountPoll = null
+
+// â”€â”€ State â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+const bottomTab = ref('positions')
+const phoenixLive = ref(false)
+const loadingPair = ref(false)
+const allMarkets = ref(FALLBACK_MARKETS.map((m) => ({ ...m })))
+
+const activePresetId = ref(CURATED_PAIR_PRESETS[0].id)
+const isInverted = ref(false)
+const longSymbol = ref('SOL')
+const shortSymbol = ref('ETH')
+const telemetry = ref(null)
+const microA = ref(null)
+const microB = ref(null)
+const chartTab = ref('spread')
+const activeMicroLeg = ref('A')
+const pairScanMap = ref({})
+const bestSetupId = ref('')
+
+const allocationPct = ref(1.0)
+const currentDay = ref(1)
+const completedDays = ref([])
+const leverage = ref(3)
+const weighting = ref('beta')
+const executionStyle = ref('fok')
+const proOverride = ref(false)
+
+const accountState = ref(null)
+const accountNetDeltaUsd = ref(null)
+const referralState = ref('unknown')
+const linkedTraderPda = ref('')
+const onchainMarginReady = ref(false)
+const referralBusy = ref(false)
+const busy = ref(false)
+const copiedShare = ref(false)
+const statusMessage = ref(null)
+const executions = ref([])
+
+const effectiveEquityUsd = computed(() =>
+  Math.max(0, Number(accountState.value?.equityUsd ?? protocolStore.phoenixEquityUsd ?? 0)),
+)
+const freeCollateralUsd = computed(() =>
+  Math.max(0, Number(accountState.value?.freeCollateralUsd ?? protocolStore.phoenixFreeCollateralUsd ?? 0)),
+)
+const allocatedCapitalUsd = computed(() =>
+  Number(((freeCollateralUsd.value > 0 ? freeCollateralUsd.value : effectiveEquityUsd.value) * allocationPct.value).toFixed(2)),
+)
+
+// â”€â”€ Persistence â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+function loadSavedProgress() {
+  try {
+    const raw = localStorage.getItem(STORAGE_STATE_KEY)
+    if (!raw) return
+    const parsed = JSON.parse(raw)
+    if (Number.isFinite(parsed.allocationPct) && parsed.allocationPct >= 0.1 && parsed.allocationPct <= 1) {
+      allocationPct.value = parsed.allocationPct
+    }
+    if (Number.isInteger(parsed.currentDay) && parsed.currentDay >= 1 && parsed.currentDay <= 20) {
+      currentDay.value = parsed.currentDay
+    }
+    if (Array.isArray(parsed.completedDays)) {
+      completedDays.value = parsed.completedDays.filter((d) => Number.isInteger(d) && d >= 1 && d <= 20)
+    }
+  } catch {}
+}
+
+function persistProgress() {
+  try {
+    localStorage.setItem(
+      STORAGE_STATE_KEY,
+      JSON.stringify({
+        allocationPct: allocationPct.value,
+        currentDay: currentDay.value,
+        completedDays: completedDays.value,
+      }),
+    )
+  } catch {}
+}
+
+function selectSessionDay(day) {
+  currentDay.value = day
+  persistProgress()
+}
+
+function resetCompoundingProgress() {
+  currentDay.value = 1
+  completedDays.value = []
+  persistProgress()
+}
+
+function setCapitalPct(pct) {
+  allocationPct.value = Math.max(0.1, Math.min(1, Number(pct) || 1))
+  persistProgress()
+}
+
+// â”€â”€ Computed â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+const compounding = computed(() =>
+  computeTargetPerpCompounding({
+    initialCapitalUsd: allocatedCapitalUsd.value,
+    monthlyGoalPct: 10,
+    sessions: 20,
+  }),
+)
+
+const currentDayRow = computed(
+  () => compounding.value.rows[currentDay.value - 1] || compounding.value.rows[0],
+)
+const currentDayTargetUsd = computed(() => currentDayRow.value.targetUsd)
+
+const basePreset = computed(
+  () => CURATED_PAIR_PRESETS.find((p) => p.id === activePresetId.value) || CURATED_PAIR_PRESETS[0],
+)
+
+const marketA = computed(() => {
+  const m = allMarkets.value.find((x) => x.symbol === longSymbol.value)
+  if (!m) return FALLBACK_MARKETS[0]
+  return { ...m, priceUsd: telemetry.value?.pxA || m.priceUsd || 100 }
+})
+
+const marketB = computed(() => {
+  const m = allMarkets.value.find((x) => x.symbol === shortSymbol.value)
+  if (!m) return FALLBACK_MARKETS[1]
+  return { ...m, priceUsd: telemetry.value?.pxB || m.priceUsd || 100 }
+})
+
+const zScore = computed(() => telemetry.value?.stats?.zScore ?? 0)
+const liveResidualPct = computed(() => telemetry.value?.stats?.liveResidualPct ?? 0)
+const activeMicro = computed(() => (activeMicroLeg.value === 'A' ? microA.value : microB.value))
+
+const activeScan = computed(() => pairScanMap.value[activePresetId.value] || null)
+const bestActionablePreset = computed(() =>
+  CURATED_PAIR_PRESETS.find((pr) => pairScanMap.value[pr.id]?.actionable) || null,
+)
+const recommendedInvert = computed(() => {
+  const sc = activeScan.value
+  if (sc && sc.actionable && sc.recommendedInvert !== null && sc.recommendedInvert !== undefined) {
+    return Boolean(sc.recommendedInvert)
+  }
+  const st = telemetry.value?.stats
+  if (st?.isMeanReverting && Math.abs(st.zScore) >= 1.5) {
+    return !isInverted.value ? st.zScore > 0 : st.zScore < 0
+  }
+  return null
+})
+
+const signalBanner = computed(() => {
+  const st = telemetry.value?.stats
+  const aSym = basePreset.value.longSym
+  const bSym = basePreset.value.shortSym
+  const baseZ = activeScan.value?.zScore ?? (isInverted.value ? -(st?.zScore ?? 0) : (st?.zScore ?? 0))
+  const hurst = st?.hurst ?? activeScan.value?.hurst ?? 0.5
+  const hl = st?.halfLifeHours ?? activeScan.value?.halfLifeHours ?? 18
+  const isMR = st ? st.isMeanReverting : Boolean(activeScan.value?.isMeanReverting)
+
+  if (!isMR) {
+    return {
+      tone: 'rose',
+      badge: `TRENDING REGIME · HURST ${hurst.toFixed(2)} (BLOCKED)`,
+      explanation: `Spread ${aSym}/${bSym} is not mean-reverting right now. Wait until Hurst drops below 0.50.`,
+    }
+  }
+  if (Math.abs(baseZ) >= 1.5) {
+    const cheap = baseZ < 0 ? aSym : bSym
+    const rich = baseZ < 0 ? bSym : aSym
+    return {
+      tone: 'emerald',
+      badge: `ACTIVE SIGNAL · |Z| = ${Math.abs(baseZ).toFixed(2)}σ · REVERSION ~${Math.round(hl)}H`,
+      explanation: `${rich} is ${Math.abs(baseZ).toFixed(2)}σ rich vs ${cheap} → Correct direction: Long ${cheap} / Short ${rich}.`,
+    }
+  }
+  return {
+    tone: 'amber',
+    badge: `NO SIGNAL · SPREAD IN EQUILIBRIUM (Z = ${baseZ >= 0 ? '+' : ''}${baseZ.toFixed(2)}σ)`,
+    explanation: `Requires ≥ 1.5σ deviation to clear fees and slippage. Wait for a signal or check another pair.`,
+  }
+})
+
+const plan = computed(() => {
+  void wasmReady.value
+  return computeSyntheticPairPlan({
+    marketA: marketA.value,
+    marketB: marketB.value,
+    telemetry: telemetry.value,
+    marginUsd: currentDayRow.value.startEquity,
+    leverage: leverage.value,
+    weighting: weighting.value,
+    executionStyle: executionStyle.value,
+    allowOverride: proOverride.value,
+  })
+})
+
+const p = computed(() => ({
+  valid: plan.value?.valid ?? false,
+  tradeableSignal: plan.value?.tradeableSignal ?? false,
+  signalGateReason: plan.value?.signalGateReason ?? '',
+  error: plan.value?.error ?? '',
+  regimeWarning: plan.value?.regimeWarning ?? '',
+  netTpPnlUsd: plan.value?.netTpPnlUsd ?? 0,
+  netSlPnlUsd: plan.value?.netSlPnlUsd ?? 0,
+  rrRatio: plan.value?.rrRatio ?? 0,
+  timeStopHours: plan.value?.timeStopHours ?? 24,
+  netEdgeBps: plan.value?.netEdgeBps ?? 0,
+  totalFeeUsd: plan.value?.totalFeeUsd ?? 0,
+  vwapImpactBps: plan.value?.vwapImpactBps ?? 0,
+  requiredSpreadReversionPct: plan.value?.requiredSpreadReversionPct ?? 0,
+  netCarryAprOnMarginPct: plan.value?.netCarryAprOnMarginPct ?? 0,
+  exactTotalVolumeUsd: plan.value?.exactTotalVolumeUsd ?? 0,
+  legA: plan.value?.legA ?? { symbol: longSymbol.value, units: 0, decimals: 2, notionalUsd: 0, entryPx: 0, tpPx: 0, slPx: 0 },
+  legB: plan.value?.legB ?? { symbol: shortSymbol.value, units: 0, decimals: 2, notionalUsd: 0, entryPx: 0, tpPx: 0, slPx: 0 },
+}))
+
+const chartGeometry = computed(() => {
+  const pts = telemetry.value?.stats?.points
+  if (!Array.isArray(pts) || pts.length < 4) return null
+  const vals = pts.map((pt) => pt.residualPct)
+  const stdPct = telemetry.value.stats.stdSpreadPct || 1.2
+  const minVal = Math.min(...vals, -2.2 * stdPct)
+  const maxVal = Math.max(...vals, 2.2 * stdPct)
+  const span = maxVal - minVal || 1e-6
+  const toY = (v) => 140 - ((v - minVal) / span) * 128
+  const coords = vals.map((v, idx) => ({
+    x: (idx / (vals.length - 1)) * 600,
+    y: toY(v),
+  }))
+  const linePath = coords.map((c, i) => `${i === 0 ? 'M' : 'L'}${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(' ')
+  const last = coords[coords.length - 1]
+  return {
+    linePath,
+    lastX: last.x,
+    lastY: last.y,
+    zeroY: toY(0),
+    upper2Y: toY(2 * stdPct),
+    lower2Y: toY(-2 * stdPct),
+  }
+})
+
+// â”€â”€ Helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+function formatPrice(px) {
+  const n = Number(px) || 0
+  if (n >= 1000) return n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+  if (n >= 10) return n.toFixed(2)
+  return n.toFixed(4)
+}
+
+function parseUrlPairParams() {
+  if (typeof window === 'undefined') return null
+  const hashQueryIdx = window.location.hash.indexOf('?')
+  const searchStr = hashQueryIdx !== -1 ? window.location.hash.slice(hashQueryIdx) : window.location.search
+  const params = new URLSearchParams(searchStr)
+  const pairId = params.get('pair')
+  const inv = params.get('inv') === '1'
+  if (pairId && CURATED_PAIR_PRESETS.some((pr) => pr.id === pairId)) {
+    return { pairId, inv }
+  }
+  return null
+}
+
+async function shareActiveSetup() {
+  if (typeof window === 'undefined') return
+  const shareUrl = `${window.location.origin}${window.location.pathname}?pair=${encodeURIComponent(activePresetId.value)}&inv=${isInverted.value ? '1' : '0'}`
+  try {
+    await navigator.clipboard.writeText(shareUrl)
+    copiedShare.value = true
+    setTimeout(() => { copiedShare.value = false }, 2000)
+  } catch {}
+}
+
+let pairFetchSeq = 0
+
+async function refreshPairData() {
+  if (longSymbol.value === shortSymbol.value) return
+  const reqId = ++pairFetchSeq
+  const reqLong = longSymbol.value
+  const reqShort = shortSymbol.value
+  loadingPair.value = true
+  try {
+    const [telRes, mARes, mBRes] = await Promise.allSettled([
+      fetchLivePairTelemetry(reqLong, reqShort),
+      fetchMarketMicrostructure(reqLong),
+      fetchMarketMicrostructure(reqShort),
+    ])
+    if (reqId !== pairFetchSeq || isUnmounted) return
+    if (telRes.status === 'fulfilled') telemetry.value = telRes.value
+    if (mARes.status === 'fulfilled') microA.value = mARes.value
+    if (mBRes.status === 'fulfilled') microB.value = mBRes.value
+  } finally {
+    if (reqId === pairFetchSeq) loadingPair.value = false
+  }
+}
+
+async function selectPreset(preset, forceInverted = null) {
+  activePresetId.value = preset.id
+  const scanInfo = pairScanMap.value[preset.id]
+  const inv = forceInverted !== null ? forceInverted : Boolean(scanInfo?.suggestInvert)
+  isInverted.value = inv
+  longSymbol.value = inv ? preset.shortSym : preset.longSym
+  shortSymbol.value = inv ? preset.longSym : preset.shortSym
+  await refreshPairData()
+}
+
+async function setInverted(inv) {
+  if (isInverted.value === inv) return
+  isInverted.value = inv
+  longSymbol.value = inv ? basePreset.value.shortSym : basePreset.value.longSym
+  shortSymbol.value = inv ? basePreset.value.longSym : basePreset.value.shortSym
+  await refreshPairData()
+}
+
+async function refreshAccountState() {
+  if (!protocolStore.walletAddress) {
+    accountState.value = null
+    accountNetDeltaUsd.value = null
+    return
+  }
+  const st = await fetchLivePhoenixAccountState(protocolStore.walletAddress).catch(() => null)
+  accountState.value = st
+  if (st?.openPositions) {
+    let net = 0
+    for (const p of st.openPositions) {
+      const not = (Number(p.size) || 0) * (Number(p.markPrice || p.entryPrice) || 0)
+      net += p.side === 'LONG' ? not : -not
+    }
+    accountNetDeltaUsd.value = net
+  } else {
+    accountNetDeltaUsd.value = 0
+  }
+}
+
+async function refreshWalletStatus() {
+  if (!protocolStore.walletAddress) {
+    referralState.value = 'unknown'
+    onchainMarginReady.value = false
+    accountState.value = null
+    return
+  }
+  const [refCheck] = await Promise.all([
+    checkPhoenixWalletReferral(protocolStore.walletAddress, mainnetConn),
+    refreshAccountState(),
+  ])
+  referralState.value = refCheck.linked ? 'active' : 'pending'
+  linkedTraderPda.value = refCheck.traderPda || ''
+  onchainMarginReady.value = Boolean(refCheck.onchainInitialized)
+}
+
+async function activateMyReferral() {
+  if (!protocolStore.walletAddress) return
+  referralBusy.value = true
+  statusMessage.value = null
+  try {
+    const res = await activatePhoenixReferral(
+      protocolStore.walletAddress,
+      PHOENIX_REFERRAL_CODE,
+      protocolStore.walletProvider || 'auto',
+    )
+    referralState.value = 'active'
+    linkedTraderPda.value = res?.trader_pda || linkedTraderPda.value
+    statusMessage.value = {
+      kind: 'ok',
+      text: `Referral ${PHOENIX_REFERRAL_CODE} activated.`,
+      url: PHOENIX_REFERRAL_URL,
+    }
+  } catch (err) {
+    statusMessage.value = {
+      kind: 'error',
+      text: err?.message || `Open phoenix.trade/?code=${PHOENIX_REFERRAL_CODE}`,
+      url: PHOENIX_REFERRAL_URL,
+    }
+  } finally {
+    referralBusy.value = false
+  }
+}
+
+async function cancelOrdersForSymbol(symbol) {
+  if (!protocolStore.walletAddress) return
+  busy.value = true
+  statusMessage.value = null
+  try {
+    const built = await buildCancelAllOrdersTx({
+      account: protocolStore.walletAddress,
+      symbol,
+      connection: mainnetConn,
+    })
+    const sig = await signAndSendMainnetTransaction(
+      built.transaction,
+      mainnetConn,
+      protocolStore.walletProvider || 'auto',
+      { blockhash: built.blockhash, lastValidBlockHeight: built.lastValidBlockHeight },
+    )
+    await refreshAccountState()
+    await protocolStore.refreshPhoenixFunds().catch(() => {})
+    statusMessage.value = { kind: 'ok', text: `${symbol} orders cancelled.`, url: `https://solscan.io/tx/${sig}` }
+  } catch (err) {
+    statusMessage.value = { kind: 'error', text: err?.message || 'Error cancelling orders.', url: '' }
+  } finally {
+    busy.value = false
+  }
+}
+
+async function executeAtomicPair() {
+  statusMessage.value = null
+  if (!protocolStore.walletAddress) {
+    protocolStore.openWalletModal()
+    return
+  }
+  if (effectiveEquityUsd.value <= 0) {
+    protocolStore.openFundsModal('deposit')
+    return
+  }
+
+  busy.value = true
+  try {
+    const snapPlan = plan.value
+    if (!onchainMarginReady.value) {
+      await refreshWalletStatus()
+      if (!onchainMarginReady.value) {
+        protocolStore.openFundsModal('deposit')
+        throw new Error('Deposit USDC into your Phoenix Mainnet PDA first.')
+      }
+    }
+    const built = await buildAtomicPairMainnetTx({
+      account: protocolStore.walletAddress,
+      marketA: marketA.value,
+      marketB: marketB.value,
+      plan: snapPlan,
+      action: 'open',
+      connection: mainnetConn,
+    })
+    const sim = await simulateMainnetTransaction(built.transaction, mainnetConn)
+    if (!sim.ok) {
+      throw new Error(`Simulation failed: ${JSON.stringify(sim.err)}`)
+    }
+    const sig = await signAndSendMainnetTransaction(
+      built.transaction,
+      mainnetConn,
+      protocolStore.walletProvider || 'auto',
+      { blockhash: built.blockhash, lastValidBlockHeight: built.lastValidBlockHeight },
+    )
+    const url = `https://solscan.io/tx/${sig}`
+    executions.value.unshift({
+      id: sig,
+      day: currentDay.value,
+      longSym: snapPlan.legA.symbol,
+      shortSym: snapPlan.legB.symbol,
+      tpUsd: snapPlan.netTpPnlUsd,
+      ixCount: built.compiled.phoenixIxCount,
+      wireBytes: built.compiled.wireBytesLength,
+      planSnapshot: snapPlan,
+      closed: false,
+      solscanUrl: url,
+    })
+    await refreshAccountState()
+    await protocolStore.refreshPhoenixFunds()
+    statusMessage.value = { kind: 'ok', text: `Atomic Pair executed on Mainnet (${built.compiled.phoenixIxCount} ixs)`, url }
+  } catch (err) {
+    statusMessage.value = { kind: 'error', text: err?.message || 'Error signing on Mainnet.', url: '' }
+  } finally {
+    busy.value = false
+  }
+}
+
+async function closeAtomicPair(ex) {
+  busy.value = true
+  statusMessage.value = null
+  try {
+    if (protocolStore.walletAddress && onchainMarginReady.value) {
+      const mA = allMarkets.value.find((m) => m.symbol === ex.longSym) || marketA.value
+      const mB = allMarkets.value.find((m) => m.symbol === ex.shortSym) || marketB.value
+      const built = await buildAtomicPairMainnetTx({
+        account: protocolStore.walletAddress,
+        marketA: mA,
+        marketB: mB,
+        plan: ex.planSnapshot,
+        action: 'close',
+        connection: mainnetConn,
+      })
+      const sig = await signAndSendMainnetTransaction(
+        built.transaction,
+        mainnetConn,
+        protocolStore.walletProvider || 'auto',
+        { blockhash: built.blockhash, lastValidBlockHeight: built.lastValidBlockHeight },
+      )
+      ex.solscanUrl = `https://solscan.io/tx/${sig}`
+    }
+    ex.closed = true
+    if (!completedDays.value.includes(ex.day)) {
+      completedDays.value = [...completedDays.value, ex.day]
+    }
+    if (currentDay.value === ex.day && currentDay.value < 20) currentDay.value += 1
+    persistProgress()
+    await refreshAccountState()
+    await protocolStore.refreshPhoenixFunds()
+    statusMessage.value = { kind: 'ok', text: `Session ${ex.day} completed (+$${ex.tpUsd.toFixed(2)}).`, url: ex.solscanUrl || '' }
+  } catch (err) {
+    statusMessage.value = { kind: 'error', text: err?.message || 'Error closing pair.', url: '' }
+  } finally {
+    busy.value = false
+  }
+}
+
+async function simulateAtomicPairRpc() {
+  if (!protocolStore.walletAddress) {
+    protocolStore.openWalletModal()
+    return
+  }
+  busy.value = true
+  statusMessage.value = null
+  try {
+    const snapPlan = plan.value
+    const built = await buildAtomicPairMainnetTx({
+      account: protocolStore.walletAddress,
+      marketA: marketA.value,
+      marketB: marketB.value,
+      plan: snapPlan,
+      action: 'open',
+      connection: mainnetConn,
+    })
+    const sim = await simulateMainnetTransaction(built.transaction, mainnetConn)
+    if (!sim.ok) throw new Error(`Mainnet Simulation: ${JSON.stringify(sim.err)}`)
+    statusMessage.value = {
+      kind: 'ok',
+      text: `Pre-Flight Mainnet OK: ${built.compiled.phoenixIxCount} ixs (${built.compiled.wireBytesLength}/1232B · VWAP ${snapPlan.vwapImpactBps.toFixed(1)} bps)`,
+      url: '',
+    }
+  } catch (err) {
+    statusMessage.value = { kind: 'error', text: err?.message || 'Mainnet simulation error.', url: '' }
+  } finally {
+    busy.value = false
+  }
+}
+
+watch(
+  () => protocolStore.walletAddress,
+  () => {
+    refreshWalletStatus()
+  },
+)
+
+let isUnmounted = false
+
+onMounted(async () => {
+  isUnmounted = false
+  loadSavedProgress()
+  await ensureWasmLoaded()
+  if (isUnmounted) return
+  wasmReady.value = true
+  const mktRes = await fetchAllPhoenixPerpMarketsWithStats()
+  if (isUnmounted) return
+  phoenixLive.value = mktRes.live
+  if (mktRes.live && mktRes.markets.length > 0) {
+    allMarkets.value = mktRes.markets
+  }
+
+  const scan = await scanTop5PairsSnapshot()
+  if (isUnmounted) return
+  pairScanMap.value = scan.summaries
+  bestSetupId.value = scan.bestPresetId
+
+  const urlParams = parseUrlPairParams()
+  if (urlParams) {
+    const chosen = CURATED_PAIR_PRESETS.find((pr) => pr.id === urlParams.pairId) || CURATED_PAIR_PRESETS[0]
+    await selectPreset(chosen, urlParams.inv)
+  } else {
+    const bestPreset = CURATED_PAIR_PRESETS.find((pr) => pr.id === scan.bestPresetId) || CURATED_PAIR_PRESETS[0]
+    await selectPreset(bestPreset)
+  }
+  if (isUnmounted) return
+
+  if (protocolStore.walletAddress) {
+    await refreshWalletStatus()
+  }
+  if (isUnmounted) return
+  accountPoll = setInterval(() => {
+    if (protocolStore.walletAddress) refreshAccountState()
+  }, 10_000)
+})
+
+onUnmounted(() => {
+  isUnmounted = true
+  if (accountPoll) clearInterval(accountPoll)
+})
+</script>
