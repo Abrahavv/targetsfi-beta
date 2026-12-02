@@ -2,7 +2,7 @@
   <div
     v-if="protocolStore.fundsModalOpen"
     class="fixed inset-0 z-[100] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
-    @click.self="protocolStore.closeFundsModal()"
+    @mousedown.self="!busy && protocolStore.closeFundsModal()"
   >
     <div class="w-full max-w-md rounded-2xl bg-[#11151F] border border-white/[0.12] shadow-2xl overflow-hidden">
       <!-- Header + Tabs -->
@@ -57,7 +57,7 @@
               v-model.number="amountUsdc"
               type="number"
               min="0.01"
-              step="10"
+              step="any"
               class="w-full h-11 pl-3.5 pr-16 rounded-xl bg-[#090B0F] border border-white/[0.12] focus:border-emerald-400/60 outline-none text-base font-mono font-bold text-white"
             />
             <span class="absolute right-3.5 top-3 text-xs font-mono font-bold text-zinc-400">USDC</span>
@@ -177,14 +177,19 @@ const insufficientFundsWarning = computed(() => {
 
 watch(
   () => [protocolStore.fundsModalOpen, protocolStore.fundsModalTab],
-  ([open, tab]) => {
+  async ([open, tab]) => {
     if (!open) return
     txStatus.value = null
-    protocolStore.refreshPhoenixFunds()
+    await protocolStore.refreshPhoenixFunds()
     if (tab === 'withdraw') {
       amountUsdc.value = Number(protocolStore.phoenixFreeCollateralUsd || 0)
-    } else if (!(amountUsdc.value > 0)) {
-      amountUsdc.value = 100
+    } else {
+      const avail = Number(protocolStore.walletUsdcBalance || 0)
+      if (avail >= 1 && (amountUsdc.value > avail || !(amountUsdc.value > 0))) {
+        amountUsdc.value = Number(Math.min(100, avail).toFixed(2))
+      } else if (!(amountUsdc.value > 0)) {
+        amountUsdc.value = 100
+      }
     }
   },
 )
