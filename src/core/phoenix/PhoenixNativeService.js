@@ -24,13 +24,16 @@ import {
 import { isValidSolanaAddress } from '../domain/SolanaWalletService.js'
 
 export const PHOENIX_BUILDER_AUTHORITY = (
-  import.meta.env?.VITE_PHOENIX_BUILDER_AUTHORITY || ''
+  import.meta.env?.VITE_PHOENIX_BUILDER_AUTHORITY ||
+  '332xM3WW4ekckVhgLpRExdxoLw9byXgLtN8LNZVV4Uxt'
 ).trim()
 export const PHOENIX_FLIGHT_FEE_BPS = Number(
   import.meta.env?.VITE_PHOENIX_FLIGHT_FEE_BPS || 2,
 )
 export const MAINNET_RPC_URL = 'https://solana-rpc.publicnode.com'
 export const USDC_MINT_MAINNET = new PublicKey('EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v')
+export const SPL_TOKEN_PROGRAM_ID = new PublicKey('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA')
+export const ASSOCIATED_TOKEN_PROGRAM_ID = new PublicKey('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL')
 export const SPL_MEMO_PROGRAM_ID = new PublicKey('MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr')
 export const PHOENIX_TIMEFRAMES = ['1m', '5m', '15m', '30m', '1h', '4h', '1d', '1w']
 
@@ -807,21 +810,54 @@ export async function buildPhoenixDepositTx({
   }
 }
 
-/** Reads the user's SPL USDC balance in their Solana wallet (Mainnet). */
+/** Reads the user's SPL USDC balance in their Solana wallet (Mainnet) without indexed-RPC 403s. */
 export async function fetchWalletUsdcBalance(authority, rpcUrl = MAINNET_RPC_URL) {
   const cleanAuth = String(authority || '').trim()
   if (!isValidSolanaAddress(cleanAuth)) return 0
-  try {
-    const conn = new Connection(rpcUrl, 'confirmed')
-    const res = await conn.getParsedTokenAccountsByOwner(new PublicKey(cleanAuth), {
-      mint: USDC_MINT_MAINNET,
-    })
-    let total = 0
-    for (const acc of res?.value || []) {
-      const ui = Number(acc?.account?.data?.parsed?.info?.tokenAmount?.uiAmount ?? 0)
-      if (Number.isFinite(ui) && ui > 0) total += ui
+
+  if (typeof window !== 'undefined' && typeof fetch === 'function') {
+    try {
+      const proxyRes = await fetch(`/api/solana-rpc?wallet=${encodeURIComponent(cleanAuth)}`)
+      if (proxyRes.ok) {
+        const data = await proxyRes.json()
+        const ui = Number(data?.usdcBalance)
+        if (Number.isFinite(ui) && ui >= 0) return Number(ui.toFixed(2))
+      }
+    } catch {
+      // Fallback to direct deterministic USDC ATA lookup below
     }
-    return Number(total.toFixed(2))
+  }
+
+  try {
+    const owner = new PublicKey(cleanAuth)
+    const [ata] = await PublicKey.findProgramAddress(
+      [owner.toBytes(), SPL_TOKEN_PROGRAM_ID.toBytes(), USDC_MINT_MAINNET.toBytes()],
+      ASSOCIATED_TOKEN_PROGRAM_ID,
+    )
+    const ataStr = ata.toBase58()
+    const endpoints = [rpcUrl, 'https://api.mainnet-beta.solana.com']
+    for (const url of endpoints) {
+      try {
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'getAccountInfo',
+            params: [ataStr, { encoding: 'jsonParsed', commitment: 'confirmed' }],
+          }),
+        })
+        if (!res.ok) continue
+        const payload = await res.json()
+        if (payload?.error) continue
+        const ui = Number(payload?.result?.value?.data?.parsed?.info?.tokenAmount?.uiAmount ?? 0)
+        return Number.isFinite(ui) && ui > 0 ? Number(ui.toFixed(2)) : 0
+      } catch {
+        continue
+      }
+    }
+    return 0
   } catch {
     return 0
   }

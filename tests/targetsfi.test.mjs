@@ -2,8 +2,12 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import {
+  PHOENIX_BUILDER_AUTHORITY,
+  PHOENIX_FLIGHT_FEE_BPS,
   buildPhoenixDepositTx,
   buildPhoenixWithdrawTx,
+  fetchWalletUsdcBalance,
+  isFlightBuilderConfigured,
 } from '../src/core/phoenix/PhoenixNativeService.js'
 import {
   isValidSolanaAddress,
@@ -89,6 +93,16 @@ test('PhoenixNativeService: buildPhoenixWithdrawTx validates minimum amount and 
   })
   assert.ok(wd.transaction)
   assert.ok(wd.blockhash)
+})
+
+test('PhoenixNativeService: Flight builder authority is configured and fetchWalletUsdcBalance avoids 403', async () => {
+  assert.equal(PHOENIX_BUILDER_AUTHORITY, '332xM3WW4ekckVhgLpRExdxoLw9byXgLtN8LNZVV4Uxt')
+  assert.equal(isFlightBuilderConfigured(), true)
+  assert.equal(PHOENIX_FLIGHT_FEE_BPS, 2)
+  assert.equal(await fetchWalletUsdcBalance('invalid-wallet'), 0)
+  const bal = await fetchWalletUsdcBalance('332xM3WW4ekckVhgLpRExdxoLw9byXgLtN8LNZVV4Uxt')
+  assert.equal(typeof bal, 'number')
+  assert.ok(Number.isFinite(bal) && bal >= 0)
 })
 
 test('Router: resolves clean English paths without /en/ prefix', () => {

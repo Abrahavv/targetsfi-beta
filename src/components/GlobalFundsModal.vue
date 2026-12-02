@@ -39,7 +39,7 @@
             <span class="text-sm font-bold text-white">${{ protocolStore.walletUsdcBalance.toFixed(2) }}</span>
           </div>
           <div class="p-2.5 rounded-xl bg-[#090B0F] border border-white/[0.07]">
-            <span class="text-[10px] text-zinc-500 font-sans block">Phoenix Retirable</span>
+            <span class="text-[10px] text-zinc-500 font-sans block">Phoenix Withdrawable</span>
             <span class="text-sm font-bold text-emerald-400">${{ protocolStore.phoenixFreeCollateralUsd.toFixed(2) }}</span>
           </div>
         </div>
@@ -47,7 +47,7 @@
         <!-- Amount Input -->
         <div class="space-y-1.5">
           <div class="flex items-center justify-between text-[11px] text-zinc-400">
-            <span>{{ protocolStore.fundsModalTab === 'deposit' ? 'Monto a depositar (USDC)' : 'Monto a retirar (USDC)' }}</span>
+            <span>{{ protocolStore.fundsModalTab === 'deposit' ? 'Deposit amount (USDC)' : 'Withdraw amount (USDC)' }}</span>
             <button @click="setPct(1)" class="text-emerald-400 hover:text-emerald-300 font-mono font-semibold">
               MAX: ${{ maxAvailable.toFixed(2) }}
             </button>
