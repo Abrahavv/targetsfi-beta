@@ -679,9 +679,10 @@ export async function checkPhoenixWalletReferral(walletAddress, mainnetConnectio
 
 export async function ensurePhoenixWalletSession(walletAddress, providerId = 'auto') {
   const cleanAddr = String(walletAddress || '').trim()
-  if (!cleanAddr) throw new Error('Conecta una wallet Solana primero')
+  if (!cleanAddr) throw new Error('Connect a Solana wallet first')
   const client = getPhoenixClient()
-  if (authenticatedWallet === cleanAddr && client.sessionManager?.getAccessToken?.()) {
+  const existing = await client.sessionManager?.getSession?.().catch(() => null)
+  if (authenticatedWallet === cleanAddr && existing?.accessToken) {
     return client
   }
   const nonceRes = await client.auth.getWalletNonce(cleanAddr)
@@ -960,7 +961,7 @@ export async function buildAtomicPairMainnetTx({
   if (action === 'open' && plan.executionStyle === 'fok') {
     const client = getPhoenixClient()
     const condOrdersAddr = await client.pda.getConditionalOrdersAddress({ traderAccount: compiled.traderAccount })
-    const condInfo = await conn.getAccountInfo(new PublicKey(condOrdersAddr)).catch(() => null)
+    const condInfo = await conn.getAccountInfo(new PublicKey(condOrdersAddr))
     if (!condInfo) {
       extraPreIxs.push(
         kitInstructionToWeb3(
@@ -988,8 +989,15 @@ export async function buildAtomicPairMainnetTx({
     ],
   }).compileToV0Message()
 
+  const tx = new VersionedTransaction(msg)
+  const wireBytesLength = tx.serialize().byteLength
+  if (wireBytesLength > 1232) {
+    throw new Error(`Transaction exceeds Solana 1232-byte MTU (${wireBytesLength} bytes)`)
+  }
+  compiled.wireBytesLength = wireBytesLength
+
   return {
-    transaction: new VersionedTransaction(msg),
+    transaction: tx,
     blockhash,
     lastValidBlockHeight,
     compiled,
@@ -1235,47 +1243,77 @@ export async function fetchLivePhoenixAccountState(authorityAddress) {
     : null
 
   const toUsd = (v) => {
+    if (v && typeof v === 'object') {
+      if (v.ui !== undefined) {
+        const ui = Number(v.ui)
+        return Number.isFinite(ui) ? ui : 0
+      }
+      if (v.value !== undefined) {
+        const raw = Number(v.value)
+        const dec = Number(v.decimals ?? 6)
+        return Number.isFinite(raw) ? raw / 10 ** dec : 0
+      }
+    }
     const n = Number(v)
-    if (!Number.isFinite(n)) return 0
-    return Math.abs(n) > 10_000_000 ? n / 1_000_000 : n
+    return Number.isFinite(n) ? n : 0
   }
 
-  const equityUsd = toUsd(sub?.totalEquity ?? sub?.equity ?? sub?.accountValue ?? 0)
-  const freeCollateralUsd = toUsd(sub?.freeCollateral ?? sub?.availableCollateral ?? sub?.collateral ?? 0)
-  const marginUsedUsd = toUsd(sub?.initialMarginRequirement ?? sub?.marginUsed ?? 0)
-  const unrealizedPnlUsd = toUsd(sub?.unrealizedPnl ?? 0)
+  const margin = sub?.margin || {}
+  const equityUsd = toUsd(margin.portfolioValue ?? sub?.totalEquity ?? 0)
+  const freeCollateralUsd = toUsd(
+    margin.withdrawableQuoteCollateral ?? margin.effectiveCollateral ?? sub?.freeCollateral ?? 0,
+  )
+  const marginUsedUsd = toUsd(margin.initialMargin ?? sub?.initialMarginRequirement ?? 0)
+  const unrealizedPnlUsd = toUsd(margin.unrealizedPnl ?? sub?.unrealizedPnl ?? 0)
+  const marginPositions = margin.positions || {}
 
   const openPositions = Array.isArray(sub?.positions)
     ? sub.positions
-      .filter((p) => Math.abs(Number(p.baseLots ?? p.size ?? p.positionSize ?? 0)) > 0)
+      .filter((p) => {
+        const units = Number(p.basePositionUnits ?? p.basePositionLots ?? p.baseLots ?? p.size ?? 0)
+        return Math.abs(units) > 0
+      })
       .map((p) => {
-        const entryPx = Number(p.entryPrice ?? p.avgEntryPrice ?? 0)
-        const markPx = Number(p.markPrice ?? 0)
-        const uPnl = toUsd(p.unrealizedPnl ?? 0)
+        const sym = p.symbol || p.marketSymbol || String(p.assetId ?? '')
+        const mPos = marginPositions[sym] || {}
+        const signedSize = Number(p.basePositionUnits ?? p.basePositionLots ?? p.baseLots ?? p.size ?? 0)
+        const entryPx = Number(p.entryPriceUsd ?? p.entryPriceTicks ?? p.entryPrice ?? 0)
+        const markPx = Number(mPos.markPriceUsd ?? p.markPrice ?? entryPx)
+        const uPnl = toUsd(mPos.unrealizedPnl ?? p.unrealizedPnl ?? 0)
         return {
-          symbol: p.symbol || p.marketSymbol || String(p.assetId ?? ''),
-          side: Number(p.baseLots ?? p.size ?? 0) >= 0 ? 'LONG' : 'SHORT',
-          size: Math.abs(Number(p.baseLots ?? p.size ?? p.positionSize ?? 0)),
+          symbol: sym,
+          side: signedSize >= 0 ? 'LONG' : 'SHORT',
+          size: Math.abs(signedSize),
           entryPx,
           entryPrice: entryPx,
           markPx,
           markPrice: markPx,
           unrealizedPnlUsd: uPnl,
           unrealizedPnl: uPnl,
-          liqPx: Number(p.liquidationPrice ?? 0),
+          liqPx: Number(mPos.liquidationPriceUsd ?? p.liquidationPrice ?? 0),
         }
       })
     : []
 
-  const openOrders = Array.isArray(sub?.openOrders)
-    ? sub.openOrders.map((o) => ({
-      symbol: o.symbol || o.marketSymbol || '',
-      side: o.side || '',
-      price: Number(o.price ?? 0),
-      size: Number(o.size ?? o.remainingSize ?? 0),
-      orderId: String(o.orderSequenceNumber ?? o.clientOrderId ?? ''),
-    }))
-    : []
+  const openOrders = Array.isArray(sub?.orders)
+    ? sub.orders.flatMap((g) =>
+      (g?.orders || []).map((o) => ({
+        symbol: g.symbol || o.symbol || '',
+        side: o.side || '',
+        price: Number(o.priceUsd ?? o.price ?? 0),
+        size: Number(o.sizeRemainingUnits ?? o.sizeRemainingLots ?? o.size ?? 0),
+        orderId: String(o.orderSequenceNumber ?? o.clientOrderId ?? ''),
+      })),
+    )
+    : Array.isArray(sub?.openOrders)
+      ? sub.openOrders.map((o) => ({
+        symbol: o.symbol || o.marketSymbol || '',
+        side: o.side || '',
+        price: Number(o.price ?? 0),
+        size: Number(o.size ?? o.remainingSize ?? 0),
+        orderId: String(o.orderSequenceNumber ?? o.clientOrderId ?? ''),
+      }))
+      : []
 
   return {
     traderAccount,

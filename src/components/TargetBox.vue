@@ -416,7 +416,7 @@
                     @click="closeAtomicPair(ex)"
                     :disabled="busy"
                     class="px-2.5 py-1 rounded-lg font-semibold transition-colors"
-                    :class="Math.abs(zScore) <= 0.35 && ex.longSym === longSymbol
+                    :class="Math.abs(zScore) <= 0.35 && ex.longSym === longSymbol && ex.shortSym === shortSymbol
                       ? 'bg-emerald-400 text-[#090B0F] hover:bg-emerald-300'
                       : 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300'"
                   >
@@ -476,6 +476,8 @@ import {
   CURATED_PAIR_PRESETS,
   FALLBACK_MARKETS,
   MAINNET_RPC_URL,
+  PHOENIX_REFERRAL_CODE,
+  PHOENIX_REFERRAL_URL,
   activatePhoenixReferral,
   buildAtomicPairMainnetTx,
   buildCancelAllOrdersTx,
@@ -495,6 +497,7 @@ const protocolStore = useProtocolStore()
 const mainnetConn = new Connection(MAINNET_RPC_URL, 'confirmed')
 const wasmReady = ref(false)
 let accountPoll = null
+let accountFetchSeq = 0
 
 // â”€â”€ State â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 const bottomTab = ref('positions')
@@ -678,7 +681,7 @@ const plan = computed(() => {
     marketA: marketA.value,
     marketB: marketB.value,
     telemetry: telemetry.value,
-    marginUsd: currentDayRow.value.startEquity,
+    marginUsd: allocatedCapitalUsd.value > 0 ? allocatedCapitalUsd.value : 1000,
     leverage: leverage.value,
     weighting: weighting.value,
     executionStyle: executionStyle.value,
@@ -804,22 +807,27 @@ async function setInverted(inv) {
 }
 
 async function refreshAccountState() {
-  if (!protocolStore.walletAddress) {
+  const targetWallet = protocolStore.walletAddress
+  const reqId = ++accountFetchSeq
+  if (!targetWallet) {
     accountState.value = null
     accountNetDeltaUsd.value = null
     return
   }
-  const st = await fetchLivePhoenixAccountState(protocolStore.walletAddress).catch(() => null)
-  accountState.value = st
-  if (st?.openPositions) {
-    let net = 0
-    for (const p of st.openPositions) {
-      const not = (Number(p.size) || 0) * (Number(p.markPrice || p.entryPrice) || 0)
-      net += p.side === 'LONG' ? not : -not
+  const st = await fetchLivePhoenixAccountState(targetWallet).catch(() => null)
+  if (reqId !== accountFetchSeq || isUnmounted || protocolStore.walletAddress !== targetWallet) return
+  if (st !== null) {
+    accountState.value = st
+    if (st.openPositions) {
+      let net = 0
+      for (const p of st.openPositions) {
+        const not = (Number(p.size) || 0) * (Number(p.markPrice || p.entryPrice) || 0)
+        net += p.side === 'LONG' ? not : -not
+      }
+      accountNetDeltaUsd.value = net
+    } else {
+      accountNetDeltaUsd.value = 0
     }
-    accountNetDeltaUsd.value = net
-  } else {
-    accountNetDeltaUsd.value = 0
   }
 }
 
@@ -840,7 +848,10 @@ async function refreshWalletStatus() {
 }
 
 async function activateMyReferral() {
-  if (!protocolStore.walletAddress) return
+  if (!protocolStore.walletAddress || protocolStore.walletMode !== 'connected') {
+    protocolStore.openWalletModal()
+    return
+  }
   referralBusy.value = true
   statusMessage.value = null
   try {
@@ -868,7 +879,10 @@ async function activateMyReferral() {
 }
 
 async function cancelOrdersForSymbol(symbol) {
-  if (!protocolStore.walletAddress) return
+  if (!protocolStore.walletAddress || protocolStore.walletMode !== 'connected') {
+    protocolStore.openWalletModal()
+    return
+  }
   busy.value = true
   statusMessage.value = null
   try {
@@ -895,12 +909,16 @@ async function cancelOrdersForSymbol(symbol) {
 
 async function executeAtomicPair() {
   statusMessage.value = null
-  if (!protocolStore.walletAddress) {
+  if (!protocolStore.walletAddress || protocolStore.walletMode !== 'connected') {
     protocolStore.openWalletModal()
     return
   }
   if (effectiveEquityUsd.value <= 0) {
     protocolStore.openFundsModal('deposit')
+    return
+  }
+  if (allocatedCapitalUsd.value < 25) {
+    statusMessage.value = { kind: 'error', text: 'Minimum allocated capital is $25.00 USDC.', url: '' }
     return
   }
 
@@ -956,28 +974,36 @@ async function executeAtomicPair() {
 }
 
 async function closeAtomicPair(ex) {
+  if (!protocolStore.walletAddress || protocolStore.walletMode !== 'connected') {
+    protocolStore.openWalletModal()
+    return
+  }
   busy.value = true
   statusMessage.value = null
   try {
-    if (protocolStore.walletAddress && onchainMarginReady.value) {
-      const mA = allMarkets.value.find((m) => m.symbol === ex.longSym) || marketA.value
-      const mB = allMarkets.value.find((m) => m.symbol === ex.shortSym) || marketB.value
-      const built = await buildAtomicPairMainnetTx({
-        account: protocolStore.walletAddress,
-        marketA: mA,
-        marketB: mB,
-        plan: ex.planSnapshot,
-        action: 'close',
-        connection: mainnetConn,
-      })
-      const sig = await signAndSendMainnetTransaction(
-        built.transaction,
-        mainnetConn,
-        protocolStore.walletProvider || 'auto',
-        { blockhash: built.blockhash, lastValidBlockHeight: built.lastValidBlockHeight },
-      )
-      ex.solscanUrl = `https://solscan.io/tx/${sig}`
+    if (!onchainMarginReady.value) {
+      await refreshWalletStatus()
+      if (!onchainMarginReady.value) {
+        throw new Error('Phoenix Mainnet PDA not detected. Cannot close on-chain.')
+      }
     }
+    const mA = allMarkets.value.find((m) => m.symbol === ex.longSym) || marketA.value
+    const mB = allMarkets.value.find((m) => m.symbol === ex.shortSym) || marketB.value
+    const built = await buildAtomicPairMainnetTx({
+      account: protocolStore.walletAddress,
+      marketA: mA,
+      marketB: mB,
+      plan: ex.planSnapshot,
+      action: 'close',
+      connection: mainnetConn,
+    })
+    const sig = await signAndSendMainnetTransaction(
+      built.transaction,
+      mainnetConn,
+      protocolStore.walletProvider || 'auto',
+      { blockhash: built.blockhash, lastValidBlockHeight: built.lastValidBlockHeight },
+    )
+    ex.solscanUrl = `https://solscan.io/tx/${sig}`
     ex.closed = true
     if (!completedDays.value.includes(ex.day)) {
       completedDays.value = [...completedDays.value, ex.day]

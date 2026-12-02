@@ -80,7 +80,7 @@
             @click="sendToTargetsPerp"
             class="px-3 py-1.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-emerald-200 text-[11px] font-bold transition-colors whitespace-nowrap"
           >
-            Operar {{ sym.replace(/(-PERP|USDT|USDC)$/i, '') }} en Targets Perp →
+            Trade {{ sym.replace(/(-PERP|USDT|USDC)$/i, '') }} on Targets Perp →
           </button>
           <button
             @click="sendToMarketDelta"
@@ -208,7 +208,7 @@
           <Transition name="fade">
             <div v-if="liqHov.on"
                  class="absolute pointer-events-none z-30 bg-[#10131A]/95 border border-white/[0.12] rounded-lg p-2 min-w-[140px] shadow-xl"
-                 :style="{ left: liqHov.x + 14 + 'px', top: Math.max(4, liqHov.y - 70) + 'px' }">
+                 :style="{ left: (liqHov.x > 260 ? liqHov.x - 154 : liqHov.x + 14) + 'px', top: Math.max(4, liqHov.y - 70) + 'px' }">
               <div class="text-[9px] font-bold tracking-wider uppercase mb-1"
                    :style="{ color: liqHov.isLong ? '#ff3232' : '#2ee89c' }">
                 {{ liqHov.isLong ? '▲ LONGS LIQ.' : '▼ SHORTS LIQ.' }}
@@ -230,9 +230,9 @@
         </div>
 
         <div class="mt-2 flex justify-between items-center text-[10px] font-mono text-zinc-400 px-1">
-          <span>{{ fmtPrice(price * (1 - (rootRef?.clientWidth < 600 ? 0.05 : 0.12))) }}</span>
+          <span>{{ fmtPrice(price * (1 - liqRangePct)) }}</span>
           <span class="hidden sm:inline">Leverage Liquidity Map</span>
-          <span>{{ fmtPrice(price * (1 + (rootRef?.clientWidth < 600 ? 0.05 : 0.12))) }}</span>
+          <span>{{ fmtPrice(price * (1 + liqRangePct)) }}</span>
         </div>
       </div>
 
@@ -415,13 +415,15 @@ class ResilientWS implements IStreamHandle {
       if(Date.now()-this.lastMsg > CFG.WS_TIMEOUT){ this.onStat('stale'); try{this.ws?.close()}catch{} }
     }, CFG.WS_HEARTBEAT)
   }
+  private retryTimer:any=null
   private retry(){
     clearInterval(this.wd)
     if(this.dead) return
     this.attempts++
-    setTimeout(()=>this.connect(), Math.min(CFG.RECONNECT_MAX, CFG.RECONNECT_BASE * Math.pow(1.7, this.attempts)))
+    clearTimeout(this.retryTimer)
+    this.retryTimer = setTimeout(()=>this.connect(), Math.min(CFG.RECONNECT_MAX, CFG.RECONNECT_BASE * Math.pow(1.7, this.attempts)))
   }
-  close(){ this.dead=true; clearInterval(this.wd); try{ if(this.ws){ this.ws.onmessage=null; this.ws.onclose=null; this.ws.close() } }catch{} }
+  close(){ this.dead=true; clearInterval(this.wd); clearTimeout(this.retryTimer); try{ if(this.ws){ this.ws.onmessage=null; this.ws.onclose=null; this.ws.close() } }catch{} }
 }
 
 /* =============================================================================
@@ -536,19 +538,21 @@ class MultiSource implements IMarketDataSource {
   }
 
   openStream(sym:string, tf:TfCfg, h:StreamHandlers){
-    if (sym === 'HYPE') {
+    const startHyperliquidPoll = () => {
       let alive = true
+      const ac = new AbortController()
       const pollMid = async () => {
         if (!alive) return
         try {
           const r = await fetch('https://api.hyperliquid.xyz/info', {
             method: 'POST',
+            signal: ac.signal,
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ type: 'metaAndAssetCtxs' }),
           })
           if (r.ok) {
             const [meta, ctxs] = await r.json()
-            const idx = meta?.universe?.findIndex((u:any) => u.name === 'HYPE') ?? -1
+            const idx = meta?.universe?.findIndex((u:any) => u.name === sym) ?? -1
             if (idx >= 0 && ctxs?.[idx]) {
               const mark = Number(ctxs[idx].markPx || 0)
               const prev = Number(ctxs[idx].prevDayPx || mark)
@@ -563,10 +567,38 @@ class MultiSource implements IMarketDataSource {
       }
       pollMid()
       const iv = setInterval(pollMid, 4000)
-      return { close: () => { alive = false; clearInterval(iv) } }
+      return { close: () => { alive = false; clearInterval(iv); ac.abort() } }
     }
-    // Use Binance Futures WS for BTC/ETH/SOL
-    return this.sources[0].openStream(sym, tf, h)
+
+    if (sym === 'HYPE') return startHyperliquidPoll()
+
+    let fallbackHandle: { close: () => void } | null = null
+    let opened = false
+    const wrapped: StreamHandlers = {
+      onTick: h.onTick,
+      onCandle: h.onCandle,
+      onStatus: (s) => {
+        if (s === 'open') {
+          opened = true
+          fallbackHandle?.close()
+          fallbackHandle = null
+        }
+        h.onStatus(s)
+      },
+    }
+    const wsHandle = this.sources[0].openStream(sym, tf, wrapped)
+    const fbTimer = setTimeout(() => {
+      if (!opened && !fallbackHandle) {
+        fallbackHandle = startHyperliquidPoll()
+      }
+    }, 5000)
+    return {
+      close: () => {
+        clearTimeout(fbTimer)
+        wsHandle.close()
+        fallbackHandle?.close()
+      },
+    }
   }
 }
 
@@ -720,6 +752,9 @@ class HeatmapModel implements IHeatmapModel {
       if(c.h > this.candleMaxP) this.candleMaxP = c.h
       if(c.l < this.candleMinP) this.candleMinP = c.l
     }
+    if(candles.length > 0 && this.minP === 0 && this.maxP === 0){
+      this.updateRange(candles[candles.length - 1].c)
+    }
     
     this.pools = []
     // Agregamos más niveles para simular la agregación masiva de Binance + Hyperliquid
@@ -799,9 +834,8 @@ class Engine {
   async boot(){
     try{
       const snap = await rustApi.liquiditySnapshot(this.sym)
-      if(Array.isArray(snap?.candles) && snap.candles.length){
-        snap.candles.forEach((c:Candle) => this.candles.push(c))
-        this.model.syncCandles(this.candles.all())
+      if(this.abort.signal.aborted) return
+      if(snap){
         if(snap.price > 0) this.price = snap.price
         if(snap.change_24h_pct) this.change24h = snap.change_24h_pct
         if(snap.depth_usd > 0) this.depth = snap.depth_usd
@@ -811,18 +845,35 @@ class Engine {
       }
     }catch{}
 
-    if(this.candles.length === 0){
-      try{
-        const cs = await this.src.fetchCandles(this.sym, this.tf, this.abort.signal)
-        cs.forEach(c => this.candles.push(c))
-        this.model.syncCandles(this.candles.all())
-        const last = this.candles.last()
-        if(last) this.price = last.c
-      }catch{}
-    }
+    if(this.abort.signal.aborted) return
+    try{
+      const cs = await this.src.fetchCandles(this.sym, this.tf, this.abort.signal)
+      if(this.abort.signal.aborted) return
+      cs.forEach(c => this.candles.push(c))
+      this.model.syncCandles(this.candles.all())
+      const last = this.candles.last()
+      if(last) this.price = last.c
+    }catch{}
 
+    if(this.abort.signal.aborted) return
     this.stream = this.src.openStream(this.sym, this.tf, {
-      onTick: t => { this.price = t.price; this.change24h = t.change24h },
+      onTick: t => {
+        this.price = t.price
+        this.change24h = t.change24h
+        const all = this.candles.all()
+        const last = all[all.length - 1]
+        if (last && t.price > 0) {
+          const bucket = Math.floor(Date.now() / this.tf.candleMs) * this.tf.candleMs
+          if (bucket > last.t) {
+            this.candles.push({ t: bucket, o: last.c, h: t.price, l: t.price, c: t.price, v: 0 })
+          } else {
+            last.c = t.price
+            if (t.price > last.h) last.h = t.price
+            if (t.price < last.l) last.l = t.price
+          }
+          this.model.syncCandles(this.candles.all())
+        }
+      },
       onCandle: c => {
         const all = this.candles.all()
         const last = all[all.length-1]
@@ -1243,18 +1294,6 @@ class LiqMapRenderer {
       cumS += binsShorts[i]
     }
     ctx.stroke()
-
-    const curX = curIdx * binW
-    ctx.setLineDash([5, 5])
-    ctx.strokeStyle = 'rgba(255,255,255,0.4)'
-    ctx.lineWidth = 1
-    ctx.beginPath(); ctx.moveTo(curX, 0); ctx.lineTo(curX, H); ctx.stroke()
-    ctx.setLineDash([])
-
-    ctx.fillStyle = '#fff'
-    ctx.font = 'bold 10px Inter'
-    ctx.textAlign = 'center'
-    ctx.fillText(`$${Math.round(curPrice).toLocaleString()}`, curX, 15)
   }
 }
 
@@ -1287,11 +1326,15 @@ const hotZone = ref('—')
 const hov = reactive({ on:false, x:0, y:0, price:'', dist:'', distCls:'', liq:'', color:'#fff' })
 const liqHov = reactive({ on:false, x:0, y:0, price:'', dist:'', distCls:'', liq:'', isLong:true })
 const statusLabel = computed(() => wsOn.value ? 'LIVE BINANCE+HYPERLIQUID' : 'CONNECTING…')
+const liqRangePct = computed(() => (W > 0 && W < 600 ? 0.08 : 0.12))
 const liqMapPriceX = computed(() => {
-  const eng = engine.value
-  if(!price.value || !eng) return 50
-  const { minP, maxP } = eng.model.raw()
-  if(maxP <= minP) return 50
+  void price.value
+  const { lastNBins, lastCurIdx } = liqMapR
+  if (lastNBins > 0 && lastCurIdx >= 0) {
+    return clamp((lastCurIdx / lastNBins) * 100, 0, 100)
+  }
+  return 50
+})
   return ((price.value - minP) / (maxP - minP)) * 100
 })
 
@@ -1382,16 +1425,38 @@ function setupCanvases(){
 
 const liqMapR = new LiqMapRenderer()
 
+let bootSeq = 0
+let unmounted = false
+let pendingEng: Engine | null = null
+
 async function boot(){
+  const myBoot = ++bootSeq
   booting.value = true
+  pendingEng?.dispose()
   engine.value?.dispose()
+  engine.value = null
+  wsOn.value = false
+  price.value = 0
+  chg24.value = 0
+  depth.value = 0
+  topWall.value = 0
+  nearestBidWall.value = 0
+  nearestAskWall.value = 0
+  hotZone.value = '—'
+  heatR.emaMax = 1
+  liqMapR.reset()
+
   const source = new MultiSource([new BinanceSource(), new HyperliquidSource()])
   const newEng = new Engine(sym.value, TF_CFG[tf.value], source)
+  pendingEng = newEng
   await newEng.boot()
-  
+
+  if (unmounted || myBoot !== bootSeq) {
+    newEng.dispose()
+    return
+  }
+  pendingEng = null
   engine.value = newEng
-  price.value = 0
-  liqMapR.reset()
   booting.value = false
   loop()
 }
@@ -1414,6 +1479,7 @@ function loop(){
     rafId = requestAnimationFrame(tick)
     const eng = engine.value
     if(!eng || !heatRef.value || !fgRef.value) return
+    if(W === 0 || H === 0) setupCanvases()
 
     wsOn.value = eng.wsOn
     if(eng.price > 0){
@@ -1545,15 +1611,25 @@ function onLiqMove(e:MouseEvent){
 }
 function onLiqLeave(){ liqHov.on = false }
 
+let resizeObs: ResizeObserver | null = null
 watch([sym, tf], boot)
 onMounted(async () => {
   setupCanvases()
   window.addEventListener('resize', setupCanvases)
+  if (typeof ResizeObserver !== 'undefined') {
+    resizeObs = new ResizeObserver(() => setupCanvases())
+    if (heatRef.value?.parentElement) resizeObs.observe(heatRef.value.parentElement)
+    if (liqMapRef.value?.parentElement) resizeObs.observe(liqMapRef.value.parentElement)
+  }
   await boot()
 })
 onBeforeUnmount(() => {
+  unmounted = true
+  bootSeq++
+  pendingEng?.dispose()
   engine.value?.dispose()
   cancelAnimationFrame(rafId)
+  resizeObs?.disconnect()
   window.removeEventListener('resize', setupCanvases)
 })
 </script>

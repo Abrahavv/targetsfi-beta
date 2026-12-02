@@ -810,10 +810,15 @@ function parseTsMs(val) {
     return parseTsMs(Number(str))
   }
 
+  // ISO-8601 direct parse before connector normalization
+  if (/^\d{4}-\d{2}-\d{2}(T|\s|$)/.test(str)) {
+    const iso = Date.parse(str)
+    if (!isNaN(iso)) return iso
+  }
+
   // Normalizar conectores de fecha como guiones largos o múltiples espacios
   str = str
-    .replace(/\s*[-—–]\s*/g, ' ') // Transforma "2/7/2026 - 04:47:27" a "2/7/2026 04:47:27"
-    .replace(/(am|pm)/i, '')
+    .replace(/\s+[-—–]\s+/g, ' ')
     .replace(/\s*(gmt|utc|est|pst|cet|ist)\s*[\+\-\d]*/i, '')
     .replace(/\s+/g, ' ')
     .trim()
@@ -1162,24 +1167,24 @@ const sharpeRatio = computed(() => {
 })
 
 const maxDrawdown = computed(() => {
-   let peak = 0
+   const BASE_EQUITY = 10000
+   let peak = BASE_EQUITY
    let maxDD = 0
    
-   // Ordenar cronológicamente (más antiguo a más reciente)
    const chronological = [...trades.value].sort((a,b) => {
-     const tA = tradeDate(a) || a.id || 0
-     const tB = tradeDate(b) || b.id || 0
+     const tA = tradeDate(a) || Number(a.id) || 0
+     const tB = tradeDate(b) || Number(b.id) || 0
      return tA - tB
    })
    
-   let currentEquity = 0
+   let currentEquity = BASE_EQUITY
    for(const t of chronological) {
       currentEquity += t.pnl
       if (currentEquity > peak) {
          peak = currentEquity
       }
       if (peak > 0) {
-         const ddPercent = ((peak - currentEquity) / peak) * 100
+         const ddPercent = Math.min(100, Math.max(0, ((peak - currentEquity) / peak) * 100))
          if (ddPercent > maxDD) maxDD = ddPercent
       }
    }
@@ -1196,6 +1201,7 @@ const zScore = computed(() => {
 })
 
 const quantScore = computed(() => {
+   if (totalTrades.value === 0) return 0
    // Aggregate score 0-100 based on institutional factors
    let score = 0
    if(profitFactor.value > 1.5) score += 20
@@ -1262,7 +1268,7 @@ function editTrade(trade) {
     direction: trade.direction,
     entryPrice: trade.entryPrice,
     exitPrice: trade.exitPrice,
-    sizeUsd: (trade.roi && trade.roi !== 0) ? Math.round(Math.abs(trade.pnl / (trade.roi / 100))) : 100,
+    sizeUsd: trade.sizeUsd ?? ((trade.roi && trade.roi !== 0) ? Math.round(Math.abs(trade.pnl / (trade.roi / 100))) : 100),
     setup: trade.setup || '',
     date: tradeDate(trade) ? new Date(tradeDate(trade)).toISOString().split('T')[0] : new Date().toISOString().split('T')[0]
   }
@@ -1284,14 +1290,18 @@ function openNewTradeModal() {
 }
 
 function saveTrade() {
-  if(!form.value.asset || !form.value.entryPrice || !form.value.exitPrice) return
   const f = form.value
+  if(!f.asset || !(f.entryPrice > 0) || !(f.exitPrice > 0) || !(f.sizeUsd > 0)) return
   const isLong = f.direction === 'LONG'
   const priceDiff = isLong ? (f.exitPrice - f.entryPrice) : (f.entryPrice - f.exitPrice)
   const percentMove = priceDiff / f.entryPrice
   
   const pnl = f.sizeUsd * percentMove
-  const dateMs = f.date ? new Date(f.date).getTime() : Date.now()
+  let dateMs = Date.now()
+  if (f.date && /^\d{4}-\d{2}-\d{2}$/.test(f.date)) {
+    const [y, m, d] = f.date.split('-').map(Number)
+    dateMs = new Date(y, m - 1, d, 12, 0, 0).getTime()
+  }
 
   if (editingId.value !== null) {
     // Editar trade existente
@@ -1304,9 +1314,10 @@ function saveTrade() {
         direction: f.direction,
         entryPrice: f.entryPrice,
         exitPrice: f.exitPrice,
+        sizeUsd: Number(f.sizeUsd),
         pnl: parseFloat(pnl.toFixed(2)),
         roi: parseFloat((percentMove * 100).toFixed(2)),
-        rr: parseFloat((pnl > 0 ? (pnl / (f.sizeUsd * 0.01)) : -1).toFixed(2)),
+        rr: parseFloat((pnl > 0 ? (pnl / (f.sizeUsd * 0.01)) : (pnl === 0 ? 0 : -1)).toFixed(2)),
         setup: f.setup || 'Algorithmic'
       }
     }
@@ -1319,9 +1330,10 @@ function saveTrade() {
        direction: f.direction,
        entryPrice: f.entryPrice,
        exitPrice: f.exitPrice,
+       sizeUsd: Number(f.sizeUsd),
        pnl: parseFloat(pnl.toFixed(2)),
        roi: parseFloat((percentMove * 100).toFixed(2)),
-       rr: parseFloat((pnl > 0 ? (pnl / (f.sizeUsd * 0.01)) : -1).toFixed(2)),
+       rr: parseFloat((pnl > 0 ? (pnl / (f.sizeUsd * 0.01)) : (pnl === 0 ? 0 : -1)).toFixed(2)),
        setup: f.setup || 'Algorithmic'
     })
   }
@@ -2066,7 +2078,7 @@ function importData(event) {
 
       const safeRows = rawData.slice(0, 10000).map(stripProtoKeys);
       const normalized = safeRows.map(normalizeTrade);
-      const valid = normalized.filter(t => t && t.asset !== 'UNK' && (t.entryPrice > 0 || t.pnl !== 0));
+      const valid = normalized.filter(t => t && t.asset !== 'UNK' && Number.isFinite(t.pnl) && Number.isFinite(t.entryPrice) && (t.entryPrice > 0 || t.pnl !== 0));
 
       if (valid.length === 0) {
         throw new Error('No valid trades detected. Ensure columns use standard names (Symbol, Profit, etc.).');
@@ -2078,13 +2090,12 @@ function importData(event) {
         renderRadar();
         renderCharts();
         // Navigate to the month with most imported trades
-        if (valid.length > 0) {
-          const latestTs = Math.max(...valid.map(t => typeof t.id === 'number' ? t.id : Number(t.id)).filter(n => !isNaN(n)))
-          if (!isNaN(latestTs)) {
-            const latestDate = new Date(latestTs)
-            calendarMonth.value = latestDate.getMonth()
-            calendarYear.value = latestDate.getFullYear()
-          }
+        const tsList = valid.map(tradeDate).filter(n => Number.isFinite(n) && n > 0)
+        if (tsList.length > 0) {
+          const latestTs = Math.max(...tsList)
+          const latestDate = new Date(latestTs)
+          calendarMonth.value = latestDate.getMonth()
+          calendarYear.value = latestDate.getFullYear()
         }
         alert('Journal updated successfully.');
       }

@@ -51,17 +51,33 @@ export class IndexedDBProvider extends StorageProvider {
     });
   }
 
+function safeLocalGet(key) {
+  try {
+    return JSON.parse(localStorage.getItem(`fallback_${key}`) || 'null');
+  } catch {
+    return null;
+  }
+}
+
+function safeLocalSet(key, serialized) {
+  try {
+    localStorage.setItem(`fallback_${key}`, serialized);
+  } catch {
+    // Ignore quota / private-mode storage errors
+  }
+}
+
   async get(key) {
-    if (this.useFallback) return JSON.parse(localStorage.getItem(`fallback_${key}`) || 'null');
+    if (this.useFallback) return safeLocalGet(key);
     const db = await this._getDB();
-    if (!db) return JSON.parse(localStorage.getItem(`fallback_${key}`) || 'null');
+    if (!db) return safeLocalGet(key);
     
-    return new Promise((resolve, reject) => {
+    return new Promise((resolve) => {
       const transaction = db.transaction(this.storeName, 'readonly');
       const store = transaction.objectStore(this.storeName);
       const request = store.get(key);
       request.onsuccess = () => resolve(request.result);
-      request.onerror = () => resolve(JSON.parse(localStorage.getItem(`fallback_${key}`) || 'null'));
+      request.onerror = () => resolve(safeLocalGet(key));
     });
   }
 
@@ -69,12 +85,12 @@ export class IndexedDBProvider extends StorageProvider {
     const cleanValue = toCloneable(value);
     const serialized = JSON.stringify(cleanValue);
     if (this.useFallback) {
-      localStorage.setItem(`fallback_${key}`, serialized);
+      safeLocalSet(key, serialized);
       return;
     }
     const db = await this._getDB();
     if (!db) {
-      localStorage.setItem(`fallback_${key}`, serialized);
+      safeLocalSet(key, serialized);
       return;
     }
 
@@ -85,11 +101,11 @@ export class IndexedDBProvider extends StorageProvider {
         const request = store.put(cleanValue, key);
         request.onsuccess = () => resolve();
         request.onerror = () => {
-          localStorage.setItem(`fallback_${key}`, serialized);
+          safeLocalSet(key, serialized);
           resolve();
         };
       } catch {
-        localStorage.setItem(`fallback_${key}`, serialized);
+        safeLocalSet(key, serialized);
         resolve();
       }
     });
