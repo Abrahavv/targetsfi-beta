@@ -1335,8 +1335,6 @@ const liqMapPriceX = computed(() => {
   }
   return 50
 })
-  return ((price.value - minP) / (maxP - minP)) * 100
-})
 
 const engine = shallowRef<Engine|null>(null)
 let rafId = 0, lastT = 0, W = 0, H = 0
