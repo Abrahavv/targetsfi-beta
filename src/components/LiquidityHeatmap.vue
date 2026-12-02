@@ -1,5 +1,5 @@
 <template>
-  <section id="liquidity-heatmap" class="min-h-screen w-full bg-[#090B0F] text-white pb-24 md:pb-12" :ref="(el) => rootRef = el">
+  <section id="liquidity-heatmap" class="min-h-screen w-full bg-[#090B0F] text-white pb-24 md:pb-12" ref="rootRef">
     <div class="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-5 space-y-4">
 
       <!-- Top Market & Telemetry Header Bar (Aevo Style) -->
@@ -14,7 +14,7 @@
                 {{ statusLabel }}
               </span>
             </div>
-            <div class="text-[11px] text-zinc-400">Muros L2 Reales (CLOB Live) · Perfil de Liquidez</div>
+            <div class="text-[11px] text-zinc-400">Live L2 Walls (CLOB) · Liquidity Profile</div>
           </div>
         </div>
 
@@ -181,7 +181,7 @@
         <header class="flex flex-wrap justify-between items-center gap-3 mb-3">
           <div>
             <h3 class="text-sm font-bold text-white">Liquidation Map · {{ sym }}</h3>
-            <p class="text-[11px] text-zinc-400">Modelo estimado por leverage (Binance + Hyperliquid)</p>
+            <p class="text-[11px] text-zinc-400">Estimated leverage model (Binance + Hyperliquid)</p>
           </div>
           <div class="flex items-center gap-4 text-[11px] font-mono text-zinc-400">
             <div class="flex items-center gap-1.5">
@@ -195,9 +195,9 @@
           </div>
         </header>
 
-        <div class="relative flex-1 min-h-[180px] lg:min-h-[320px] bg-[#0B0D12] rounded-xl border border-white/[0.06] overflow-hidden"
+        <div class="relative h-[220px] lg:h-[320px] bg-[#0B0D12] rounded-xl border border-white/[0.06] overflow-hidden"
              @mousemove="onLiqMove" @mouseleave="onLiqLeave">
-          <canvas ref="liqMapRef" class="w-full h-full cursor-crosshair"></canvas>
+          <canvas ref="liqMapRef" class="block w-full h-full cursor-crosshair"></canvas>
 
           <div v-if="price" class="absolute top-0 bottom-0 w-px bg-white/20 border-l border-dashed border-white/10 z-10" :style="{ left: liqMapPriceX + '%' }">
             <div class="absolute top-2 left-1/2 -translate-x-1/2 px-1.5 py-0.5 bg-[#10131A]/90 rounded text-[10px] font-mono font-bold text-white border border-white/[0.12] whitespace-nowrap">
@@ -1210,6 +1210,7 @@ class LiqMapRenderer {
     const dpr = Math.min(window.devicePixelRatio||1, 2)
     const W_BUF = canvas.width, H_BUF = canvas.height
     const W = W_BUF / dpr, H = H_BUF / dpr
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
     ctx.clearRect(0, 0, W, H)
 
     if(curPrice <= 0) return
@@ -1397,29 +1398,44 @@ function sendPriceToRiskCalc(){
   emit('navigate', 'crypto_risk')
 }
 
+let liqMapW = 0, liqMapH = 0
+
 function setupCanvases(){
   if(!rootRef.value || !heatRef.value || !fgRef.value) return
   const dpr = Math.min(window.devicePixelRatio||1, 2)
-  const body = rootRef.value.querySelector('.liq-body') as HTMLElement
-  const rect = body.getBoundingClientRect()
-  
-  W = Math.floor(rect.width); H = Math.floor(rect.height)
-  canvasW.value = W
-  if(W > 0 && H > 0){
-    for(const c of [heatRef.value, fgRef.value]){
-      c.width = W * dpr; c.height = H * dpr
-      c.style.width = W+'px'; c.style.height = H+'px'
-      const ctx = c.getContext('2d')!
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+  const body = rootRef.value.querySelector('.liq-body') as HTMLElement | null
+  if (body) {
+    const bw = Math.floor(body.clientWidth)
+    const bh = Math.floor(body.clientHeight)
+    if (bw > 0 && bh > 0) {
+      W = bw; H = bh
+      canvasW.value = W
+      const targetW = Math.round(W * dpr)
+      const targetH = Math.round(H * dpr)
+      for (const c of [heatRef.value, fgRef.value]) {
+        if (c.width !== targetW || c.height !== targetH) {
+          c.width = targetW
+          c.height = targetH
+        }
+        const ctx = c.getContext('2d')!
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+      }
     }
   }
 
-  if(liqMapRef.value){
+  if (liqMapRef.value?.parentElement) {
     const lmc = liqMapRef.value
-    const lmr = lmc.parentElement?.getBoundingClientRect()
-    if(lmr && lmr.width > 0 && lmr.height > 0){
-      lmc.width = lmr.width * dpr; lmc.height = lmr.height * dpr
-      lmc.style.width = lmr.width + 'px'; lmc.style.height = lmr.height + 'px'
+    const parent = lmc.parentElement
+    const lw = Math.floor(parent.clientWidth)
+    const lh = Math.floor(parent.clientHeight)
+    if (lw > 0 && lh > 0) {
+      liqMapW = lw; liqMapH = lh
+      const targetW = Math.round(lw * dpr)
+      const targetH = Math.round(lh * dpr)
+      if (lmc.width !== targetW || lmc.height !== targetH) {
+        lmc.width = targetW
+        lmc.height = targetH
+      }
       const lctx = lmc.getContext('2d')!
       lctx.setTransform(dpr, 0, 0, dpr, 0, 0)
     }
@@ -1521,8 +1537,8 @@ function loop(){
     overR.render(fCtx, vp, eng.candles.all(), eng.tf.candleMs, price.value, hov, fmtAxis, eng.model.hotZonePrice())
     
     if(liqMapRef.value){
-      if(liqMapRef.value.width === 0) setupCanvases()
-      if(liqMapRef.value.width > 0) {
+      if(liqMapW === 0 || liqMapH === 0) setupCanvases()
+      if(liqMapW > 0 && liqMapH > 0) {
         liqMapR.render(liqMapRef.value, eng.model, price.value, LUT)
         if (liqMapR.lastNBins > 0 && liqMapR.lastCurIdx >= 0) {
           liqMapPriceX.value = clamp((liqMapR.lastCurIdx / liqMapR.lastNBins) * 100, 0, 100)
