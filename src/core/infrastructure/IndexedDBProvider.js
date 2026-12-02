@@ -51,33 +51,33 @@ export class IndexedDBProvider extends StorageProvider {
     });
   }
 
-function safeLocalGet(key) {
-  try {
-    return JSON.parse(localStorage.getItem(`fallback_${key}`) || 'null');
-  } catch {
-    return null;
+  _safeLocalGet(key) {
+    try {
+      return JSON.parse(localStorage.getItem(`fallback_${key}`) || 'null');
+    } catch {
+      return null;
+    }
   }
-}
 
-function safeLocalSet(key, serialized) {
-  try {
-    localStorage.setItem(`fallback_${key}`, serialized);
-  } catch {
-    // Ignore quota / private-mode storage errors
+  _safeLocalSet(key, serialized) {
+    try {
+      localStorage.setItem(`fallback_${key}`, serialized);
+    } catch {
+      // Ignore quota / private-mode storage errors
+    }
   }
-}
 
   async get(key) {
-    if (this.useFallback) return safeLocalGet(key);
+    if (this.useFallback) return this._safeLocalGet(key);
     const db = await this._getDB();
-    if (!db) return safeLocalGet(key);
+    if (!db) return this._safeLocalGet(key);
     
     return new Promise((resolve) => {
       const transaction = db.transaction(this.storeName, 'readonly');
       const store = transaction.objectStore(this.storeName);
       const request = store.get(key);
       request.onsuccess = () => resolve(request.result);
-      request.onerror = () => resolve(safeLocalGet(key));
+      request.onerror = () => resolve(this._safeLocalGet(key));
     });
   }
 
@@ -85,12 +85,12 @@ function safeLocalSet(key, serialized) {
     const cleanValue = toCloneable(value);
     const serialized = JSON.stringify(cleanValue);
     if (this.useFallback) {
-      safeLocalSet(key, serialized);
+      this._safeLocalSet(key, serialized);
       return;
     }
     const db = await this._getDB();
     if (!db) {
-      safeLocalSet(key, serialized);
+      this._safeLocalSet(key, serialized);
       return;
     }
 
@@ -101,11 +101,11 @@ function safeLocalSet(key, serialized) {
         const request = store.put(cleanValue, key);
         request.onsuccess = () => resolve();
         request.onerror = () => {
-          safeLocalSet(key, serialized);
+          this._safeLocalSet(key, serialized);
           resolve();
         };
       } catch {
-        safeLocalSet(key, serialized);
+        this._safeLocalSet(key, serialized);
         resolve();
       }
     });
