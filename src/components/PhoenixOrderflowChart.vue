@@ -951,6 +951,9 @@ function syncCanvasResolution(el, w, h) {
 
 function renderAllLayers() {
   rafId = 0
+  if (plotSize.width <= 0 || plotSize.height <= 0) {
+    measurePlot()
+  }
   const m = currentMapper.value
   const c0 = syncCanvasResolution(canvas0.value, m.width, m.height)
   const c1 = syncCanvasResolution(canvas1.value, m.width, m.height)
@@ -1579,9 +1582,6 @@ onMounted(async () => {
   window.addEventListener('mouseup', onMouseUp)
   window.addEventListener('keydown', onKeyDown)
   document.addEventListener('mousedown', onDocClick)
-  await ensureWasmLoaded()
-  if (isChartUnmounted) return
-  wasmReady.value = true
   measurePlot()
   if (plotWrap.value && typeof ResizeObserver !== 'undefined') {
     resizeObs = new ResizeObserver(() => {
@@ -1591,6 +1591,11 @@ onMounted(async () => {
     resizeObs.observe(plotWrap.value)
   }
   startMboForSymbol(props.symbol)
+  ensureWasmLoaded().then(() => {
+    if (isChartUnmounted) return
+    wasmReady.value = true
+    scheduleDraw()
+  })
   await loadCandlesAndStream()
   if (isChartUnmounted) {
     if (stopCandleWs) { stopCandleWs(); stopCandleWs = null }

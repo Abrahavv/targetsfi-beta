@@ -1063,10 +1063,24 @@ let isUnmounted = false
 onMounted(async () => {
   isUnmounted = false
   loadSavedProgress()
-  await ensureWasmLoaded()
-  if (isUnmounted) return
-  wasmReady.value = true
-  const mktRes = await fetchAllPhoenixPerpMarketsWithStats()
+
+  const urlParams = parseUrlPairParams()
+  if (urlParams) {
+    const chosen = CURATED_PAIR_PRESETS.find((pr) => pr.id === urlParams.pairId) || CURATED_PAIR_PRESETS[0]
+    activePresetId.value = chosen.id
+    isInverted.value = urlParams.inv
+    longSymbol.value = urlParams.inv ? chosen.shortSym : chosen.longSym
+    shortSymbol.value = urlParams.inv ? chosen.longSym : chosen.shortSym
+  }
+
+  // Load initial pair chart & markets immediately without waiting for full 5-pair scan
+  const [mktRes] = await Promise.all([
+    fetchAllPhoenixPerpMarketsWithStats(),
+    refreshPairData(),
+    ensureWasmLoaded().then(() => {
+      if (!isUnmounted) wasmReady.value = true
+    }),
+  ])
   if (isUnmounted) return
   phoenixLive.value = mktRes.live
   if (mktRes.live && mktRes.markets.length > 0) {
@@ -1078,11 +1092,7 @@ onMounted(async () => {
   pairScanMap.value = scan.summaries
   bestSetupId.value = scan.bestPresetId
 
-  const urlParams = parseUrlPairParams()
-  if (urlParams) {
-    const chosen = CURATED_PAIR_PRESETS.find((pr) => pr.id === urlParams.pairId) || CURATED_PAIR_PRESETS[0]
-    await selectPreset(chosen, urlParams.inv)
-  } else {
+  if (!urlParams) {
     const bestPreset = CURATED_PAIR_PRESETS.find((pr) => pr.id === scan.bestPresetId) || CURATED_PAIR_PRESETS[0]
     await selectPreset(bestPreset)
   }

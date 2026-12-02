@@ -119,9 +119,11 @@
       <!-- Main Content Area -->
       <main ref="mainContent" class="flex-1 h-full overflow-y-auto w-full pt-14 md:pt-0 bg-[#090B0F]" role="main">
         <div class="mx-auto flex flex-col" :class="currentToolKey === 'targetsperp' ? 'max-w-[1800px]' : 'max-w-[1400px]'">
-          <transition name="page" mode="out-in">
-            <RouterView :key="$route.fullPath" @navigate="navigateTo" />
-          </transition>
+          <RouterView v-slot="{ Component }">
+            <transition name="page" mode="out-in">
+              <component :is="Component" :key="$route.path" @navigate="navigateTo" />
+            </transition>
+          </RouterView>
 
           <!-- Espaciador Global para Navegación Móvil -->
           <div class="h-28 md:hidden shrink-0"></div>

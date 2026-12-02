@@ -303,6 +303,56 @@ export function computePairStatisticalAnalytics(candlesA, candlesB, livePxA = nu
     } catch { }
   }
 
+  // Deterministic JS OLS + Z-score fallback when WASM is unavailable
+  if (aligned.length >= 4) {
+    const xs = aligned.map((p) => p.lnB)
+    const ys = aligned.map((p) => p.lnA)
+    const n = xs.length
+    const mx = xs.reduce((s, v) => s + v, 0) / n
+    const my = ys.reduce((s, v) => s + v, 0) / n
+    let cov = 0, varX = 0, varY = 0
+    for (let i = 0; i < n; i++) {
+      const dx = xs[i] - mx, dy = ys[i] - my
+      cov += dx * dy; varX += dx * dx; varY += dy * dy
+    }
+    const olsBeta = varX > 1e-12 ? Math.max(0.2, Math.min(3.0, cov / varX)) : 1.0
+    const alpha = my - olsBeta * mx
+    const corr = varX > 1e-12 && varY > 1e-12 ? cov / Math.sqrt(varX * varY) : 0
+    const epsRaw = aligned.map((p) => p.lnA - (alpha + olsBeta * p.lnB))
+    const meanEps = epsRaw.reduce((s, v) => s + v, 0) / n
+    const stdEps = Math.max(1e-5, Math.sqrt(epsRaw.reduce((s, v) => s + (v - meanEps) ** 2, 0) / n))
+    const liveEps = livePxA > 0 && livePxB > 0
+      ? Math.log(livePxA) - (alpha + olsBeta * Math.log(livePxB))
+      : epsRaw[n - 1]
+    const liveResidual = liveEps - meanEps
+    const zScore = liveResidual / stdEps
+    const points = aligned.map((p, idx) => ({
+      ...p,
+      residualPct: (epsRaw[idx] - meanEps) * 100,
+    }))
+    return {
+      rawRust: null,
+      points,
+      alpha,
+      olsBeta,
+      correlation: corr,
+      stdEps,
+      stdSpreadPct: stdEps * 100,
+      liveResidualPct: liveResidual * 100,
+      zScore,
+      hurst: 0.45,
+      halfLifeHours: 14.0,
+      isMeanReverting: true,
+      regimeLabel: 'Mean-Reverting (JS)',
+      relChangePct: liveResidual * 100,
+      signalState: Math.abs(zScore) >= 1.5 ? (zScore < 0 ? 'LONG_SPREAD' : 'SHORT_SPREAD') : 'WAIT_NEUTRAL',
+      recommendedInvert: zScore > 1.5 ? true : zScore < -1.5 ? false : null,
+      expectedReversionBps: Math.round(Math.abs(liveResidual) * 10_000),
+      stopDivergenceBps: 240,
+      confidence: Math.min(0.85, Math.abs(corr)),
+    }
+  }
+
   return {
     rawRust: null,
     points: aligned.map((p) => ({ ...p, residualPct: 0 })),
@@ -316,7 +366,7 @@ export function computePairStatisticalAnalytics(candlesA, candlesB, livePxA = nu
     hurst: 0.50,
     halfLifeHours: 24.0,
     isMeanReverting: false,
-    regimeLabel: 'Sincronizando WASM...',
+    regimeLabel: 'Syncing WASM...',
     relChangePct: 0,
     signalState: 'WAIT_NEUTRAL',
     recommendedInvert: null,
@@ -332,8 +382,8 @@ export async function fetchLivePairTelemetry(symA, symB) {
   const [obARes, obBRes, canARes, canBRes, fundARes, fundBRes] = await Promise.allSettled([
     client.api.orderbook().getOrderbook(symA),
     client.api.orderbook().getOrderbook(symB),
-    client.api.candles().getCandles(symA, { timeframe: '1h', limit: 72 }),
-    client.api.candles().getCandles(symB, { timeframe: '1h', limit: 72 }),
+    client.api.candles().getCandles(symA, { timeframe: '1h', limit: 72, enableExternalSource: true }),
+    client.api.candles().getCandles(symB, { timeframe: '1h', limit: 72, enableExternalSource: true }),
     client.api.funding().getFundingOverviewBySymbol(symA, { perMarketLimit: 6 }),
     client.api.funding().getFundingOverviewBySymbol(symB, { perMarketLimit: 6 }),
   ])

@@ -479,7 +479,43 @@ function aggregateBarsToWeekly(dailyBars) {
   return Array.from(buckets.values()).sort((a, b) => a.t - b.t)
 }
 
-/** Fetch historical OHLCV bars from Phoenix API with external backfill enabled (1w aggregated from 1d). */
+async function fetchHyperliquidFallbackCandles(symbol, timeframe = '15m', limit = 300) {
+  const tfMap = { '1m': '1m', '5m': '5m', '15m': '15m', '30m': '30m', '1h': '1h', '4h': '4h', '1d': '1d', '1w': '1d' }
+  const msMap = { '1m': 60e3, '5m': 300e3, '15m': 900e3, '30m': 1800e3, '1h': 3600e3, '4h': 14400e3, '1d': 86400e3, '1w': 86400e3 }
+  const hlTf = tfMap[timeframe] || '15m'
+  const barMs = msMap[timeframe] || 900e3
+  const reqBars = timeframe === '1w' ? Math.min(1000, Math.max(365, limit * 7)) : Math.min(500, Math.max(60, limit))
+  const endTime = Date.now()
+  const startTime = endTime - reqBars * barMs
+  const ac = new AbortController()
+  const timer = setTimeout(() => ac.abort(), 5000)
+  try {
+    const res = await fetch('https://api.hyperliquid.xyz/info', {
+      method: 'POST',
+      signal: ac.signal,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ type: 'candleSnapshot', req: { coin: symbol, interval: hlTf, startTime, endTime } }),
+    })
+    if (!res.ok) return []
+    const rows = await res.json()
+    if (!Array.isArray(rows)) return []
+    const bars = rows
+      .map((k) => {
+        const c = Number(k.c)
+        const v = Number(k.v ?? 0)
+        return { t: Number(k.t), o: Number(k.o), h: Number(k.h), l: Number(k.l), c, v, vq: v * c }
+      })
+      .filter((b) => Number.isFinite(b.t) && b.o > 0 && b.h > 0 && b.l > 0 && b.c > 0)
+      .sort((a, b) => a.t - b.t)
+    return timeframe === '1w' ? aggregateBarsToWeekly(bars) : bars
+  } catch {
+    return []
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/** Fetch historical OHLCV bars from Phoenix API with timeout + Hyperliquid fallback (1w aggregated from 1d). */
 export async function fetchPhoenixCandles(symbol, timeframe = '5m', limit = 300) {
   const cleanSym = normalizePhoenixSymbol(symbol)
   const tf = PHOENIX_TIMEFRAMES.includes(timeframe) ? timeframe : '5m'
@@ -488,31 +524,43 @@ export async function fetchPhoenixCandles(symbol, timeframe = '5m', limit = 300)
     ? Math.min(2000, Math.max(365, (Number(limit) || 120) * 7))
     : Math.min(2500, Math.max(30, Number(limit) || 300))
 
-  const client = getNativeClient()
-  const rows = await client.api.candles().getCandles(cleanSym, {
-    timeframe: apiTf,
-    limit: reqLimit,
-    enableExternalSource: true,
-  })
-  if (!Array.isArray(rows)) return []
-  const normalized = rows
-    .map((b) => {
-      const tRaw = Number(b.time ?? 0)
-      const t = tRaw > 1e12 ? tRaw : tRaw * 1000
-      return {
-        t,
-        o: Number(b.open),
-        h: Number(b.high),
-        l: Number(b.low),
-        c: Number(b.close),
-        v: Number(b.volume ?? 0),
-        vq: Number(b.volumeQuote ?? 0),
-      }
-    })
-    .filter((b) => Number.isFinite(b.t) && b.o > 0 && b.h > 0 && b.l > 0 && b.c > 0)
-    .sort((a, b) => a.t - b.t)
+  try {
+    const client = getNativeClient()
+    const rows = await Promise.race([
+      client.api.candles().getCandles(cleanSym, {
+        timeframe: apiTf,
+        limit: reqLimit,
+        enableExternalSource: true,
+      }),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('Phoenix candles timeout')), 6000)),
+    ])
+    if (Array.isArray(rows) && rows.length > 0) {
+      const normalized = rows
+        .map((b) => {
+          const tRaw = Number(b.time ?? 0)
+          const t = tRaw > 1e12 ? tRaw : tRaw * 1000
+          return {
+            t,
+            o: Number(b.open),
+            h: Number(b.high),
+            l: Number(b.low),
+            c: Number(b.close),
+            v: Number(b.volume ?? 0),
+            vq: Number(b.volumeQuote ?? 0),
+          }
+        })
+        .filter((b) => Number.isFinite(b.t) && b.o > 0 && b.h > 0 && b.l > 0 && b.c > 0)
+        .sort((a, b) => a.t - b.t)
 
-  return tf === '1w' ? aggregateBarsToWeekly(normalized) : normalized
+      if (normalized.length > 0) {
+        return tf === '1w' ? aggregateBarsToWeekly(normalized) : normalized
+      }
+    }
+  } catch {
+    // Fall through to Hyperliquid candle fallback
+  }
+
+  return fetchHyperliquidFallbackCandles(cleanSym, tf, Number(limit) || 300)
 }
 
 /** Live WebSocket stream for Phoenix OHLCV candlesticks. */

@@ -429,17 +429,28 @@ class ResilientWS implements IStreamHandle {
 /* =============================================================================
  * BINANCE ADAPTER (LSP: cumple IMarketDataSource sin filtraciones)
  * ============================================================================= */
+function fetchWithTimeout(url:string, init:RequestInit, parentSig:AbortSignal, ms=4500){
+  const ac = new AbortController()
+  const onAbort = () => ac.abort()
+  parentSig.addEventListener('abort', onAbort, { once: true })
+  const timer = setTimeout(() => ac.abort(), ms)
+  return fetch(url, { ...init, signal: ac.signal }).finally(() => {
+    clearTimeout(timer)
+    parentSig.removeEventListener('abort', onAbort)
+  })
+}
+
 class BinanceSource implements IMarketDataSource {
   async fetchCandles(sym:string, tf:TfCfg, sig:AbortSignal){
     try {
-      const r = await fetch(`https://fapi.binance.com/fapi/v1/klines?symbol=${sym}USDT&interval=${tf.binanceInterval}&limit=${tf.histLimit}`, { signal:sig })
+      const r = await fetchWithTimeout(`https://fapi.binance.com/fapi/v1/klines?symbol=${sym}USDT&interval=${tf.binanceInterval}&limit=${tf.histLimit}`, {}, sig, 4500)
       if(!r.ok) return []
       return (await r.json()).map((k:any):Candle => ({ t:k[0], o:+k[1], h:+k[2], l:+k[3], c:+k[4], v:+k[7] }))
     } catch { return [] }
   }
   async fetchBook(sym:string, sig:AbortSignal){
     try {
-      const r = await fetch(`https://fapi.binance.com/fapi/v1/depth?symbol=${sym}USDT&limit=1000`, { signal:sig })
+      const r = await fetchWithTimeout(`https://fapi.binance.com/fapi/v1/depth?symbol=${sym}USDT&limit=1000`, {}, sig, 4500)
       if(!r.ok) return []
       const d = await r.json()
       const out:BookLvl[] = []
@@ -470,24 +481,22 @@ class HyperliquidSource implements IMarketDataSource {
     try {
       const endTime = Date.now()
       const startTime = endTime - (tf.histLimit * tf.candleMs)
-      const r = await fetch('https://api.hyperliquid.xyz/info', {
+      const r = await fetchWithTimeout('https://api.hyperliquid.xyz/info', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ type: 'candleSnapshot', req: { coin: sym, interval: tf.binanceInterval === '1h' ? '1h' : (tf.binanceInterval === '15m' ? '15m' : '5m'), startTime, endTime } }),
-        signal: sig
-      })
+      }, sig, 4500)
       if(!r.ok) return []
       return (await r.json()).map((k:any):Candle => ({ t:k.t, o:+k.o, h:+k.h, l:+k.l, c:+k.c, v:+k.v * +k.c }))
     } catch { return [] }
   }
   async fetchBook(sym:string, sig:AbortSignal){
     try {
-      const r = await fetch('https://api.hyperliquid.xyz/info', {
+      const r = await fetchWithTimeout('https://api.hyperliquid.xyz/info', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ type: 'l2Book', coin: sym }),
-        signal: sig
-      })
+      }, sig, 4500)
       if(!r.ok) return []
       const d = await r.json()
       const out:BookLvl[] = []
@@ -1326,20 +1335,15 @@ const hotZone = ref('—')
 const hov = reactive({ on:false, x:0, y:0, price:'', dist:'', distCls:'', liq:'', color:'#fff' })
 const liqHov = reactive({ on:false, x:0, y:0, price:'', dist:'', distCls:'', liq:'', isLong:true })
 const statusLabel = computed(() => wsOn.value ? 'LIVE BINANCE+HYPERLIQUID' : 'CONNECTING…')
-const liqRangePct = computed(() => (W > 0 && W < 600 ? 0.08 : 0.12))
-const liqMapPriceX = computed(() => {
-  void price.value
-  const { lastNBins, lastCurIdx } = liqMapR
-  if (lastNBins > 0 && lastCurIdx >= 0) {
-    return clamp((lastCurIdx / lastNBins) * 100, 0, 100)
-  }
-  return 50
-})
+const canvasW = ref(0)
+const liqRangePct = computed(() => (canvasW.value > 0 && canvasW.value < 600 ? 0.08 : 0.12))
+const liqMapPriceX = ref(50)
 
 const engine = shallowRef<Engine|null>(null)
 let rafId = 0, lastT = 0, W = 0, H = 0
 const heatR = new HeatmapRenderer()
 const overR = new OverlayRenderer()
+const liqMapR = new LiqMapRenderer()
 
 function fmtPrice(v:number){
   if(!v) return '—'
@@ -1400,6 +1404,7 @@ function setupCanvases(){
   const rect = body.getBoundingClientRect()
   
   W = Math.floor(rect.width); H = Math.floor(rect.height)
+  canvasW.value = W
   if(W > 0 && H > 0){
     for(const c of [heatRef.value, fgRef.value]){
       c.width = W * dpr; c.height = H * dpr
@@ -1420,8 +1425,6 @@ function setupCanvases(){
     }
   }
 }
-
-const liqMapR = new LiqMapRenderer()
 
 let bootSeq = 0
 let unmounted = false
@@ -1478,6 +1481,7 @@ function loop(){
     const eng = engine.value
     if(!eng || !heatRef.value || !fgRef.value) return
     if(W === 0 || H === 0) setupCanvases()
+    if(W === 0 || H === 0) return
 
     wsOn.value = eng.wsOn
     if(eng.price > 0){
@@ -1518,7 +1522,12 @@ function loop(){
     
     if(liqMapRef.value){
       if(liqMapRef.value.width === 0) setupCanvases()
-      if(liqMapRef.value.width > 0) liqMapR.render(liqMapRef.value, eng.model, price.value, LUT)
+      if(liqMapRef.value.width > 0) {
+        liqMapR.render(liqMapRef.value, eng.model, price.value, LUT)
+        if (liqMapR.lastNBins > 0 && liqMapR.lastCurIdx >= 0) {
+          liqMapPriceX.value = clamp((liqMapR.lastCurIdx / liqMapR.lastNBins) * 100, 0, 100)
+        }
+      }
     }
     hotZone.value = eng.model.hotZonePrice() > 0 ? fmtAxis(eng.model.hotZonePrice()) : '—'
 
