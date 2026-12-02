@@ -942,7 +942,7 @@ async function executeAtomicPair() {
     })
     const sim = await simulateMainnetTransaction(built.transaction, mainnetConn)
     if (!sim.ok) {
-      throw new Error(`Simulation failed: ${JSON.stringify(sim.err)}`)
+      throw new Error(`Simulation failed: ${JSON.stringify(sim.err, (_, v) => (typeof v === 'bigint' ? v.toString() : v))}`)
     }
     const sig = await signAndSendMainnetTransaction(
       built.transaction,
@@ -1038,7 +1038,7 @@ async function simulateAtomicPairRpc() {
       connection: mainnetConn,
     })
     const sim = await simulateMainnetTransaction(built.transaction, mainnetConn)
-    if (!sim.ok) throw new Error(`Mainnet Simulation: ${JSON.stringify(sim.err)}`)
+    if (!sim.ok) throw new Error(`Mainnet Simulation: ${JSON.stringify(sim.err, (_, v) => (typeof v === 'bigint' ? v.toString() : v))}`)
     statusMessage.value = {
       kind: 'ok',
       text: `Pre-Flight Mainnet OK: ${built.compiled.phoenixIxCount} ixs (${built.compiled.wireBytesLength}/1232B · VWAP ${snapPlan.vwapImpactBps.toFixed(1)} bps)`,

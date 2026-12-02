@@ -786,7 +786,7 @@ export async function simulatePhoenixTx(transaction, rpcUrl = MAINNET_RPC_URL) {
       return { ok: true, unitsConsumed: sim?.value?.unitsConsumed || 0, logs: sim?.value?.logs || [] }
     }
     const logsText = (sim.value.logs || []).join('\n')
-    const errStr = JSON.stringify(sim.value.err)
+    const errStr = JSON.stringify(sim.value.err, (_, v) => (typeof v === 'bigint' ? v.toString() : v))
     let reason = `Simulation failed: ${errStr}`
     if (/InvalidAccountForFee|Attempt to debit an account but found no record/i.test(errStr + logsText)) {
       reason = 'Insufficient SOL in your wallet to pay Solana network fees / account rent.'
@@ -869,7 +869,7 @@ export async function fetchWalletUsdcBalance(authority, rpcUrl = MAINNET_RPC_URL
       if (proxyRes.ok) {
         const data = await proxyRes.json()
         const ui = Number(data?.usdcBalance)
-        if (Number.isFinite(ui) && ui >= 0) return Number(ui.toFixed(2))
+        if (Number.isFinite(ui) && ui >= 0) return Math.floor(ui * 100) / 100
       }
     } catch {
       // Fallback to direct deterministic USDC ATA lookup below
@@ -900,7 +900,7 @@ export async function fetchWalletUsdcBalance(authority, rpcUrl = MAINNET_RPC_URL
         const payload = await res.json()
         if (payload?.error) continue
         const ui = Number(payload?.result?.value?.data?.parsed?.info?.tokenAmount?.uiAmount ?? 0)
-        return Number.isFinite(ui) && ui > 0 ? Number(ui.toFixed(2)) : 0
+        return Number.isFinite(ui) && ui > 0 ? Math.floor(ui * 100) / 100 : 0
       } catch {
         continue
       }
