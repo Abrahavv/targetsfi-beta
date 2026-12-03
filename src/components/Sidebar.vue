@@ -2,7 +2,7 @@
   <aside
     :class="[
       'hidden md:flex flex-col h-screen bg-[#0B0D12] border-r border-white/[0.07] z-40 transition-all duration-200 shrink-0 select-none overflow-hidden',
-      collapsed ? 'w-[64px]' : 'w-[228px]'
+      collapsed ? 'w-[56px]' : 'w-[178px]'
     ]"
     aria-label="Sidebar navigation"
   >
@@ -53,11 +53,10 @@
         >
           <span v-if="isItemActive(item)" class="active-bar"></span>
           <div class="w-4 h-4 flex items-center justify-center shrink-0">
-            <img
-              :src="item.icon"
-              alt=""
-              class="w-3.5 h-3.5 object-contain transition-all"
-              :class="isItemActive(item) ? 'brightness-125 opacity-100' : 'opacity-60 grayscale group-hover:opacity-100 group-hover:grayscale-0'"
+            <NavIcon
+              :name="item.key"
+              class="transition-colors"
+              :class="isItemActive(item) ? 'text-blue-400' : 'text-zinc-400 group-hover:text-white'"
             />
           </div>
           <span v-if="!collapsed" class="flex-1 text-[11.5px] font-medium tracking-tight truncate text-left">
@@ -71,6 +70,7 @@
 
 <script setup>
 import { ref } from 'vue'
+import NavIcon from './NavIcon.vue'
 
 const COLLAPSE_KEY = 'targetsfi_sidebar_collapsed'
 
@@ -92,22 +92,22 @@ function toggleCollapse() {
 const menuGroups = [
   {
     id: 'phoenix',
-    title: 'Phoenix Perps',
+    title: 'Trading',
     items: [
-      { key: 'home',        label: 'Home',               icon: '/logos/home-icon.svg' },
-      { key: 'targetsperp', label: 'Targets Perp',       icon: '/logos/targetsfi-blanco.png' },
-      { key: 'marketdelta', label: 'Market Delta',       icon: '/logos/targetsfi-blanco.png', matchKeys: ['marketdelta', 'targetbox'] },
-      { key: 'heatmap',     label: 'Liquidity Map',      icon: '/logos/crypto-icon-dark.png' },
-      { key: 'journaling',  label: 'Verified Journal',   icon: '/logos/docs-icon.svg' },
+      { key: 'home',        label: 'Home' },
+      { key: 'targetsperp', label: 'Perp Terminal' },
+      { key: 'marketdelta', label: 'Delta Neutral',    matchKeys: ['marketdelta', 'targetbox'] },
+      { key: 'heatmap',     label: 'Liquidity Map' },
+      { key: 'journaling',  label: 'On-Chain Journal' },
     ],
   },
   {
     id: 'tools',
-    title: 'Tools & Spot',
+    title: 'Analytics & Tools',
     items: [
-      { key: 'stonks',  label: 'Target Stonks',     icon: '/logos/oraculo-icon-dark.png' },
-      { key: 'targets', label: 'Portfolio Targets', icon: '/logos/sniper-icon-dark.png' },
-      { key: 'dex',     label: 'Risk Calculators',  icon: '/logos/calculadorariesgo.svg', matchKeys: ['dex', 'crypto_risk', 'forex', 'cme', 'ev', 'streak', 'interes'] },
+      { key: 'stonks',  label: 'Target Stonks' },
+      { key: 'targets', label: 'Portfolio' },
+      { key: 'dex',     label: 'Calculators', matchKeys: ['dex', 'crypto_risk', 'forex', 'cme', 'ev', 'streak', 'interes'] },
     ],
   },
 ]

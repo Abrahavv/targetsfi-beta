@@ -1,52 +1,8 @@
 <template>
   <section id="targets-perp" class="min-h-screen w-full bg-[#090B0F] text-white pb-24 md:pb-10">
-    <div class="max-w-[1640px] mx-auto px-3 sm:px-4 pt-3 space-y-3">
+    <div class="max-w-[1680px] mx-auto px-2.5 pt-2 space-y-2">
 
-      <!-- 1. Favorites Ribbon + Account Actions (Deposit / Withdraw / Balance) -->
-      <div class="rounded-xl bg-[#0D1017] border border-white/[0.08] px-3 py-1.5 flex items-center justify-between gap-3">
-        <div class="flex items-center gap-1.5 min-w-0 flex-1 overflow-x-auto no-scrollbar">
-          <button
-            @click="openMarketPicker('favorites')"
-            class="shrink-0 h-7 px-2 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.07] flex items-center gap-1.5 text-[11px] font-semibold text-zinc-300 transition-colors"
-          >
-            <svg class="w-3.5 h-3.5 text-amber-400" viewBox="0 0 20 20" fill="currentColor">
-              <path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z" />
-            </svg>
-            <span>Favorites</span>
-            <span class="text-[10px] text-zinc-500">▾</span>
-          </button>
-
-          <div class="w-px h-4 bg-white/[0.08] shrink-0"></div>
-
-          <button
-            v-for="fm in favoriteMarketRows"
-            :key="fm.symbol"
-            @click="selectSymbol(fm.symbol)"
-            class="shrink-0 h-7 px-2 rounded-lg flex items-center gap-1.5 text-[11px] font-mono transition-colors border"
-            :class="fm.symbol === selectedSymbol
-              ? 'bg-white/[0.1] border-white/[0.18] text-white'
-              : 'bg-transparent border-transparent hover:bg-white/[0.05] text-zinc-300'"
-          >
-            <svg class="w-3 h-3 text-amber-400 shrink-0" viewBox="0 0 20 20" fill="currentColor">
-              <path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z" />
-            </svg>
-            <CoinIcon :symbol="fm.symbol" size-class="w-3.5 h-3.5" />
-            <span class="font-bold font-sans text-white">{{ fm.symbol }}</span>
-            <span
-              v-if="Number.isFinite(fm.change24hPct) && fm.priceUsd > 0"
-              class="tabular-nums font-semibold"
-              :class="fm.change24hPct >= 0 ? 'text-emerald-400' : 'text-rose-400'"
-            >
-              {{ fm.change24hPct >= 0 ? '+' : '' }}{{ fm.change24hPct.toFixed(2) }}%
-            </span>
-          </button>
-          <span v-if="favoriteMarketRows.length === 0" class="text-[11px] text-zinc-500 px-1.5 select-none">
-            Click ★ on any market to pin it here
-          </span>
-        </div>
-      </div>
-
-      <!-- 2. Market Ticker, Symbol Selector Dropdown & Live 24h Stats Bar (Phoenix Trade Parity) -->
+      <!-- 1. Market Ticker, Symbol Selector Dropdown & Live 24h Stats Bar (Phoenix Trade Style, Favorites Ribbon Disabled) -->
       <header class="rounded-xl bg-[#10131A] border border-white/[0.08] px-3.5 py-2 flex flex-wrap items-center justify-between gap-3 relative z-30">
         <!-- Left: Star + Symbol Switcher + Max Leverage -->
         <div class="flex items-center gap-2 relative" ref="marketPickerWrap">
@@ -168,8 +124,9 @@
         <div class="flex items-center gap-x-4 text-xs font-mono tabular-nums flex-1 min-w-0 overflow-x-auto no-scrollbar whitespace-nowrap">
           <div>
             <span class="text-[9.5px] text-zinc-500 font-sans flex items-center gap-1 leading-none mb-0.5">
-              <span class="w-1.5 h-1.5 rounded-full" :class="streamState.wsConnected ? 'bg-emerald-400' : 'bg-zinc-500'"></span>
+              <span class="w-1.5 h-1.5 rounded-full" :class="isFeedStale ? 'bg-amber-400' : 'bg-emerald-400'"></span>
               Mark
+              <span v-if="isFeedStale" class="px-1 rounded bg-amber-500/20 text-amber-300 text-[8.5px] font-mono font-bold">STALE</span>
             </span>
             <span class="font-bold text-white">${{ formatPrice(liveMid) }}</span>
           </div>
@@ -250,21 +207,26 @@
           </div>
         </div>
 
-        <!-- Daily Compound Progress (% Capital + USD) -->
+        <!-- Daily Compound Progress (% Capital + USD, Real Live ROI) -->
         <div class="flex-1 min-w-[200px] max-w-md space-y-1 font-mono tabular-nums">
           <div class="flex items-center justify-between text-[11px]">
-            <span class="text-zinc-400 font-sans">Today's Target</span>
+            <span class="text-zinc-400 font-sans">Today's ROI</span>
             <span>
-              <b :class="realizedToday >= 0 ? 'text-emerald-400' : 'text-rose-400'">
-                {{ realizedTodayPct >= 0 ? '+' : '' }}{{ realizedTodayPct.toFixed(2) }}%
+              <b :class="todayNetPnlUsd >= 0 ? 'text-emerald-400' : 'text-rose-400'">
+                {{ todayRoiPct >= 0 ? '+' : '' }}{{ todayRoiPct.toFixed(2) }}% ({{ todayNetPnlUsd >= 0 ? '+' : '-' }}${{ Math.abs(todayNetPnlUsd).toFixed(2) }})
               </b>
               <span class="text-zinc-400"> / +{{ activeDailyGoalPct.toFixed(2) }}% (${{ activeDailyGoalUsd.toFixed(2) }})</span>
             </span>
           </div>
           <div class="h-1.5 rounded-full bg-white/[0.07] overflow-hidden">
             <div
-              class="h-full bg-gradient-to-r from-emerald-500 to-cyan-400 transition-all duration-300"
-              :style="{ width: `${goalPct(realizedToday, activeDailyGoalUsd)}%` }"
+              class="h-full transition-all duration-300"
+              :class="todayNetPnlUsd >= 0 ? 'bg-gradient-to-r from-emerald-500 to-cyan-400' : 'bg-rose-500'"
+              :style="{
+                width: `${todayNetPnlUsd >= 0
+                  ? goalPct(todayNetPnlUsd, activeDailyGoalUsd)
+                  : Math.min(100, (Math.abs(todayNetPnlUsd) / Math.max(0.01, maxDailyLossUsd || 1)) * 100)}%`
+              }"
             ></div>
           </div>
         </div>
@@ -302,31 +264,161 @@
         </div>
       </div>
 
-      <!-- Main 2-Column Pro Terminal: Fluid Chart + Canvas MBO DOM Left | 316px Sticky Ticket Right -->
-      <div class="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_316px] gap-3 items-start">
+      <!-- Main Phoenix Terminal: [Chart + OrderBook / Full-Width Bottom Panel] Left | 272px Sticky Ticket Right -->
+      <div class="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_272px] gap-2 items-start">
 
-        <!-- LEFT: Phoenix Orderflow Chart (Full Width) + Clean 2-Tab Panel -->
-        <div class="min-w-0 space-y-3">
-          <PhoenixOrderflowChart
-            :symbol="selectedSymbol"
-            :markets="markets"
-            :market="activeMarket"
-            :bids="streamState.bids"
-            :asks="streamState.asks"
-            :recent-fills="streamState.recentFills"
-            :l2-history="streamState.l2History"
-            :live-mid="liveMid"
-            :equity-usd="effectiveEquityUsd"
-            :dom-limit-price="domLimitPrice"
-            :order-plan="orderPlan"
-            :open-positions="activeMarketPositions"
-            @change-symbol="selectedSymbol = $event"
-            @drag-order-level="onDragOrderLevel"
-            @apply-rr-box="onApplyRrBox"
-            @dom-price-click="onDomPriceClick"
-          />
+        <!-- LEFT WORKSPACE: Top Row (Chart + Height-Locked Order Book) + Bottom Row (Full-Width Positions/Orders/Roadmap) -->
+        <div class="min-w-0 space-y-2">
+          <div class="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_212px] gap-2 items-stretch">
+            <PhoenixOrderflowChart
+              :symbol="selectedSymbol"
+              :markets="markets"
+              :market="activeMarket"
+              :bids="streamState.bids"
+              :asks="streamState.asks"
+              :recent-fills="streamState.recentFills"
+              :l2-history="streamState.l2History"
+              :live-mid="liveMid"
+              :equity-usd="effectiveEquityUsd"
+              :dom-limit-price="domLimitPrice"
+              :order-plan="orderPlan"
+              :open-positions="activeMarketPositions"
+              :open-orders="activeMarketOpenOrders"
+              @change-symbol="selectedSymbol = $event"
+              @drag-order-level="onDragOrderLevel"
+              @apply-rr-box="onApplyRrBox"
+              @dom-price-click="onDomPriceClick"
+              @close-position="closeSinglePosition"
+              @cancel-order="cancelSingleOpenOrder"
+              @edit-order-level="onChartEditLiveOrder"
+            />
 
-          <!-- Clean 2-Tab Bottom Panel (Zero Duplicate L2 Orderbook) -->
+            <!-- Order Book / Trade List (Height-Locked to Chart — Never Overflows Below) -->
+            <aside class="rounded-2xl bg-[#10131A] border border-white/[0.08] overflow-hidden flex flex-col lg:max-h-[452px]">
+              <div class="grid grid-cols-2 border-b border-white/[0.07] bg-[#0C0F16] text-[11px] font-semibold shrink-0">
+                <button
+                  @click="bookTab = 'book'"
+                  class="py-2 text-center transition-colors border-b-2"
+                  :class="bookTab === 'book' ? 'text-white border-emerald-400 bg-white/[0.03]' : 'text-zinc-500 border-transparent hover:text-zinc-300'"
+                >
+                  Order Book
+                </button>
+                <button
+                  @click="bookTab = 'trades'"
+                  class="py-2 text-center transition-colors border-b-2"
+                  :class="bookTab === 'trades' ? 'text-white border-emerald-400 bg-white/[0.03]' : 'text-zinc-500 border-transparent hover:text-zinc-300'"
+                >
+                  Trade List
+                </button>
+              </div>
+
+              <!-- Order Book Tab -->
+              <div v-if="bookTab === 'book'" class="p-1.5 flex-1 min-h-0 flex flex-col gap-1 font-mono tabular-nums text-[10.5px] overflow-hidden">
+                <div class="grid grid-cols-[1fr_1fr_1fr] px-1 pb-0.5 text-[9.5px] font-sans text-zinc-500 shrink-0">
+                  <span>Price</span>
+                  <span class="text-right">Size</span>
+                  <span class="text-right">Total</span>
+                </div>
+
+                <!-- Asks (Reversed High -> Low) -->
+                <div class="space-y-0.5">
+                  <button
+                    v-for="(row, idx) in bookPanelAsks"
+                    :key="`ask-${idx}-${row.price}`"
+                    @click="onDomPriceClick({ price: row.price, side: 'sell' })"
+                    class="relative w-full grid grid-cols-[1fr_1fr_1fr] items-center px-1 py-0.5 rounded hover:bg-white/[0.05] text-left overflow-hidden transition-colors"
+                    title="Click to set Post-Only Short Limit price"
+                  >
+                    <span
+                      class="absolute inset-y-0 right-0 bg-rose-500/15 pointer-events-none"
+                      :style="{ width: `${row.depthPct}%` }"
+                    ></span>
+                    <span class="relative text-rose-400 font-semibold">{{ formatPrice(row.price) }}</span>
+                    <span class="relative text-right text-zinc-300">{{ formatCompactUsd(row.sizeUsd) }}</span>
+                    <span class="relative text-right text-zinc-400">{{ formatCompactUsd(row.cumUsd) }}</span>
+                  </button>
+                  <div v-if="!bookPanelAsks.length" class="py-3 text-center text-[10px] font-sans text-zinc-500">
+                    Syncing asks...
+                  </div>
+                </div>
+
+                <!-- Spread Strip -->
+                <div class="my-0.5 px-1.5 py-1 rounded bg-[#090B0F] border border-white/[0.06] flex items-center justify-between text-[10px] text-zinc-400 shrink-0">
+                  <span>{{ bookSpreadInfo.tickLabel }}</span>
+                  <span class="font-sans text-zinc-500">Spread</span>
+                  <span class="text-zinc-200">{{ (spreadBps / 100).toFixed(3) }}%</span>
+                </div>
+
+                <!-- Bids (High -> Low) -->
+                <div class="space-y-0.5">
+                  <button
+                    v-for="(row, idx) in bookPanelBids"
+                    :key="`bid-${idx}-${row.price}`"
+                    @click="onDomPriceClick({ price: row.price, side: 'buy' })"
+                    class="relative w-full grid grid-cols-[1fr_1fr_1fr] items-center px-1 py-0.5 rounded hover:bg-white/[0.05] text-left overflow-hidden transition-colors"
+                    title="Click to set Post-Only Long Limit price"
+                  >
+                    <span
+                      class="absolute inset-y-0 right-0 bg-emerald-500/15 pointer-events-none"
+                      :style="{ width: `${row.depthPct}%` }"
+                    ></span>
+                    <span class="relative text-emerald-400 font-semibold">{{ formatPrice(row.price) }}</span>
+                    <span class="relative text-right text-zinc-300">{{ formatCompactUsd(row.sizeUsd) }}</span>
+                    <span class="relative text-right text-zinc-400">{{ formatCompactUsd(row.cumUsd) }}</span>
+                  </button>
+                  <div v-if="!bookPanelBids.length" class="py-3 text-center text-[10px] font-sans text-zinc-500">
+                    Syncing bids...
+                  </div>
+                </div>
+              </div>
+
+              <!-- Trade List Tab (Live Fills + CVD) -->
+              <div v-else class="p-2 flex-1 min-h-0 flex flex-col gap-2 font-mono tabular-nums text-[10.5px] overflow-hidden">
+                <div class="grid grid-cols-3 gap-1 text-[9.5px] shrink-0">
+                  <div class="p-1 rounded-lg bg-[#090B0F] border border-white/[0.06]">
+                    <div class="text-[8.5px] text-zinc-500 font-sans">CVD 1m</div>
+                    <div class="font-bold mt-0.5 truncate" :class="streamState.cvd1mUsd >= 0 ? 'text-emerald-400' : 'text-rose-400'">
+                      {{ streamState.cvd1mUsd >= 0 ? '+' : '-' }}${{ formatCompactUsd(streamState.cvd1mUsd) }}
+                    </div>
+                  </div>
+                  <div class="p-1 rounded-lg bg-[#090B0F] border border-white/[0.06]">
+                    <div class="text-[8.5px] text-zinc-500 font-sans">CVD 5m</div>
+                    <div class="font-bold mt-0.5 truncate" :class="streamState.cvd5mUsd >= 0 ? 'text-emerald-400' : 'text-rose-400'">
+                      {{ streamState.cvd5mUsd >= 0 ? '+' : '-' }}${{ formatCompactUsd(streamState.cvd5mUsd) }}
+                    </div>
+                  </div>
+                  <div class="p-1 rounded-lg bg-[#090B0F] border border-white/[0.06]">
+                    <div class="text-[8.5px] text-zinc-500 font-sans">Session</div>
+                    <div class="font-bold mt-0.5 truncate" :class="streamState.cvdSessionUsd >= 0 ? 'text-emerald-400' : 'text-rose-400'">
+                      {{ streamState.cvdSessionUsd >= 0 ? '+' : '-' }}${{ formatCompactUsd(streamState.cvdSessionUsd) }}
+                    </div>
+                  </div>
+                </div>
+
+                <div class="flex-1 min-h-0 overflow-y-auto space-y-0.5 pr-0.5">
+                  <div class="flex justify-between px-1 pb-0.5 text-[9.5px] font-sans text-zinc-500">
+                    <span>Price</span>
+                    <span>Notional</span>
+                  </div>
+                  <div v-if="streamState.recentFills.length === 0" class="py-6 text-center text-zinc-500 font-sans">
+                    Connecting fill tape...
+                  </div>
+                  <div
+                    v-for="(f, i) in streamState.recentFills.slice(0, 16)"
+                    :key="`tl-${i}`"
+                    class="flex justify-between px-1 py-0.5 rounded bg-[#090B0F]/80"
+                  >
+                    <span :class="f.isBuy ? 'text-emerald-400' : 'text-rose-400'">
+                      {{ f.isBuy ? 'BUY ' : 'SELL' }} ${{ formatPrice(f.px) }}
+                    </span>
+                    <span class="text-zinc-300">${{ Math.round(f.usd).toLocaleString() }}</span>
+                  </div>
+                </div>
+              </div>
+            </aside>
+          </div>
+
+          <!-- Clean Full-Width 3-Tab Bottom Panel (Spans Chart + Order Book) -->
           <div class="rounded-2xl bg-[#10131A] border border-white/[0.08] overflow-hidden">
             <div class="px-3.5 py-2 border-b border-white/[0.07] bg-[#0C0F16] flex flex-wrap items-center justify-between gap-2">
               <div class="inline-flex flex-wrap items-center gap-1">
@@ -337,7 +429,25 @@
                     ? 'bg-white/[0.1] text-white'
                     : 'text-zinc-400 hover:text-zinc-200'"
                 >
-                  Active Positions ({{ traderState?.openPositions?.length || 0 }})
+                  Positions ({{ traderState?.openPositions?.length || 0 }})
+                </button>
+                <button
+                  @click="bottomTab = 'orders'"
+                  class="px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors"
+                  :class="bottomTab === 'orders'
+                    ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/35'
+                    : 'text-zinc-400 hover:text-zinc-200'"
+                >
+                  Open Orders ({{ traderState?.openOrders?.length || 0 }})
+                </button>
+                <button
+                  @click="bottomTab = 'history'"
+                  class="px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors"
+                  :class="bottomTab === 'history'
+                    ? 'bg-white/[0.1] text-white'
+                    : 'text-zinc-400 hover:text-zinc-200'"
+                >
+                  History ({{ traderState?.tradeHistory?.length || 0 }})
                 </button>
                 <button
                   @click="bottomTab = 'compound'"
@@ -346,7 +456,7 @@
                     ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/35'
                     : 'text-zinc-400 hover:text-zinc-200'"
                 >
-                  20-Session Plan &amp; Taker Tape
+                  20-Session Plan
                 </button>
               </div>
 
@@ -355,140 +465,361 @@
                   {{ deltaBiasLabel }}
                 </span>
                 <button
-                  v-if="bottomTab === 'positions' && activeMarketOpenOrders.length"
+                  v-if="(bottomTab === 'positions' || bottomTab === 'orders') && activeMarketOpenOrders.length"
                   @click="cancelAllMarketOrders"
                   :disabled="busy"
-                  class="px-2 py-0.5 rounded bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-rose-300 font-sans text-[11px] font-semibold disabled:opacity-45"
+                  class="px-2.5 py-1 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-rose-300 font-sans text-[11px] font-semibold transition-colors disabled:opacity-45"
                 >
-                  Cancel Orders ({{ activeMarketOpenOrders.length }})
+                  Cancel All ({{ activeMarketOpenOrders.length }})
                 </button>
                 <button
-                  v-if="bottomTab === 'positions'"
+                  v-if="bottomTab === 'positions' || bottomTab === 'orders'"
                   @click="refreshTrader"
-                  class="text-zinc-400 hover:text-white font-sans"
+                  class="px-2 py-1 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] text-zinc-400 hover:text-white font-sans text-[11px] transition-colors"
                 >
                   Refresh
                 </button>
               </div>
             </div>
 
-            <!-- TAB 1: Active Phoenix Positions -->
-            <div v-if="bottomTab === 'positions'" class="p-4 space-y-2.5">
-              <div v-if="!traderState?.openPositions?.length" class="py-4 text-center text-xs text-zinc-500">
-                {{ protocolStore.walletAddress ? 'No open positions on your Phoenix subaccount #0.' : 'Connect your wallet in the top right to view live positions and real PnL.' }}
-              </div>
-              <div v-else class="space-y-2">
-                <div
-                  v-for="(pos, idx) in traderState.openPositions"
-                  :key="idx"
-                  class="p-3 rounded-xl bg-[#090B0F] border border-white/[0.06] flex flex-wrap items-center justify-between gap-3 text-xs font-mono tabular-nums"
-                >
-                  <div class="flex items-center gap-3">
-                    <span class="px-2 py-0.5 rounded font-bold" :class="pos.side === 'LONG' ? 'bg-emerald-500/15 text-emerald-300' : 'bg-rose-500/15 text-rose-300'">
-                      {{ pos.side }} {{ pos.symbol }}
-                    </span>
-                    <span class="text-zinc-300">{{ pos.size.toFixed(3) }}</span>
-                    <span class="text-zinc-400">Entry ${{ formatPrice(pos.entryPrice) }}</span>
-                  </div>
-                  <div class="flex items-center gap-3">
-                    <span :class="pos.unrealizedPnl >= 0 ? 'text-emerald-400' : 'text-rose-400'" class="font-bold">
-                      {{ pos.unrealizedPnl >= 0 ? '+' : '' }}${{ pos.unrealizedPnl.toFixed(2) }}
-                    </span>
-                    <button
-                      @click="closeSinglePosition(pos)"
-                      :disabled="busy"
-                      class="px-2.5 py-1 rounded-lg bg-white/[0.08] hover:bg-white/[0.15] text-white font-sans text-[11px] font-semibold"
-                    >
-                      Close 100% ReduceOnly
-                    </button>
-                  </div>
-                </div>
-              </div>
+            <!-- Orphan ReduceOnly / Conditional Guard Banner -->
+            <div
+              v-if="hasOrphanReduceOnlyOrders"
+              class="px-3.5 py-2 bg-amber-500/10 border-b border-amber-500/30 flex flex-wrap items-center justify-between gap-2 text-[11px]"
+            >
+              <span class="text-amber-200 font-medium">
+                Orphan ReduceOnly/Conditional orders detected on {{ selectedSymbol }} (0 open position). Clean up before next entry.
+              </span>
+              <button
+                @click="cancelAllMarketOrders"
+                :disabled="busy"
+                class="px-2.5 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-[#090B0F] font-bold text-[10.5px] transition-colors disabled:opacity-45"
+              >
+                Cancel Orphan Orders
+              </button>
             </div>
 
-            <!-- TAB 2: 20-Session Compounding Roadmap + Live Taker Tape (No Duplicate L2 Table) -->
-            <div v-else class="p-4 grid grid-cols-1 lg:grid-cols-[1.25fr_0.95fr] gap-4">
-              <div class="space-y-2.5">
-                <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <span class="font-bold text-white">Roadmap +{{ goals.monthlyGoalPct }}% Monthly (20 Sessions)</span>
-                  <span v-if="compoundingPlan" class="text-zinc-400 font-mono text-[11px]">
-                    ${{ compoundingPlan.initial_capital_usd.toFixed(0) }} to ${{ compoundingPlan.final_equity_usd.toFixed(2) }} (+{{ compoundingPlan.daily_rate_pct.toFixed(2) }}%/day)
-                  </span>
-                </div>
-
-                <div v-if="compoundingPlan?.rows?.length" class="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono tabular-nums text-[11px]">
-                  <button
-                    v-for="row in compoundingPlan.rows"
-                    :key="row.day"
-                    @click="selectSessionDay(row.day)"
-                    class="p-2 rounded-xl border text-left transition-colors space-y-0.5"
-                    :class="row.day === goals.currentSessionDay
-                      ? 'bg-emerald-500/15 border-emerald-400/50 text-white'
-                      : row.day < goals.currentSessionDay
-                        ? 'bg-[#090B0F]/60 border-emerald-500/20 text-zinc-400'
-                        : 'bg-[#090B0F] border-white/[0.06] text-zinc-300 hover:border-white/20'"
+            <!-- TAB 1: Active Phoenix Positions (Institutional Table) -->
+            <div v-if="bottomTab === 'positions'" class="overflow-x-auto">
+              <div v-if="!traderState?.openPositions?.length" class="py-8 text-center text-xs text-zinc-500">
+                {{ protocolStore.walletAddress ? 'No open positions on Phoenix subaccount #0.' : 'Connect your wallet to view live positions and PnL.' }}
+              </div>
+              <table v-else class="w-full text-left border-collapse font-mono tabular-nums text-[11.5px]">
+                <thead>
+                  <tr class="border-b border-white/[0.06] text-[10px] font-sans uppercase tracking-wider text-zinc-500 bg-[#0B0E14]">
+                    <th class="py-2.5 pl-4 pr-3 font-medium">Market</th>
+                    <th class="py-2.5 px-3 font-medium text-right">Size</th>
+                    <th class="py-2.5 px-3 font-medium text-right">Entry</th>
+                    <th class="py-2.5 px-3 font-medium text-right">Mark / Liq</th>
+                    <th class="py-2.5 px-3 font-medium text-right">TP / SL</th>
+                    <th class="py-2.5 px-3 font-medium text-right">uPnL</th>
+                    <th class="py-2.5 pl-3 pr-4 font-medium text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-white/[0.05]">
+                  <tr
+                    v-for="(pos, idx) in traderState.openPositions"
+                    :key="idx"
+                    class="hover:bg-white/[0.02] transition-colors"
                   >
-                    <div class="flex items-center justify-between text-[10px]">
-                      <span class="font-bold" :class="row.day === goals.currentSessionDay ? 'text-emerald-300' : 'text-zinc-400'">
-                        Day {{ row.day }}
+                    <td class="py-3 pl-4 pr-3">
+                      <div class="flex items-center gap-2">
+                        <span class="w-1 h-7 rounded-full" :class="pos.side === 'LONG' ? 'bg-emerald-400' : 'bg-rose-400'"></span>
+                        <div>
+                          <div class="flex items-center gap-1.5">
+                            <span class="font-bold text-white">{{ pos.symbol }}-PERP</span>
+                            <span class="px-1.5 py-0.5 rounded text-[9.5px] font-bold" :class="pos.side === 'LONG' ? 'bg-emerald-500/15 text-emerald-300' : 'bg-rose-500/15 text-rose-300'">
+                              {{ pos.side }}
+                            </span>
+                          </div>
+                          <div class="text-[10px] text-zinc-500">${{ pos.notionalUsd.toFixed(2) }} notional</div>
+                        </div>
+                      </div>
+                    </td>
+                    <td class="py-3 px-3 text-right text-zinc-200 font-semibold">
+                      {{ formatPosSize(pos.size, pos.symbol) }} <span class="text-zinc-500 text-[10px]">{{ pos.symbol }}</span>
+                    </td>
+                    <td class="py-3 px-3 text-right text-zinc-300">${{ formatPrice(pos.entryPrice) }}</td>
+                    <td class="py-3 px-3 text-right">
+                      <div class="text-zinc-200">${{ formatPrice(pos.markPrice || pos.entryPrice) }}</div>
+                      <div class="text-[10px] text-amber-400/80">{{ pos.liqPx > 0 ? `Liq $${formatPrice(pos.liqPx)}` : '—' }}</div>
+                    </td>
+                    <td class="py-3 px-3 text-right">
+                      <div v-if="editingSlSymbol === pos.symbol" class="inline-flex items-center gap-1 justify-end">
+                        <input
+                          v-model.number="quickSlDraft[pos.symbol]"
+                          type="number"
+                          step="any"
+                          placeholder="SL $"
+                          class="w-20 h-6 px-1.5 rounded bg-[#090B0F] border border-amber-400/50 text-[11px] text-white outline-none"
+                        />
+                        <button
+                          @click="updatePositionSl(pos)"
+                          :disabled="busy || !(quickSlDraft[pos.symbol] > 0)"
+                          class="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[10px] font-sans font-bold disabled:opacity-40"
+                        >
+                          Save
+                        </button>
+                        <button
+                          @click="editingSlSymbol = null"
+                          class="px-1 py-0.5 text-zinc-500 hover:text-white text-[10px]"
+                        >
+                          ✕
+                        </button>
+                      </div>
+                      <div v-else class="inline-flex flex-col items-end gap-0.5">
+                        <div class="text-[10.5px]">
+                          <span class="text-emerald-400">{{ getLinkedTpPrice(pos.symbol) ? `$${formatPrice(getLinkedTpPrice(pos.symbol))}` : '—' }}</span>
+                          <span class="text-zinc-600 mx-1">/</span>
+                          <span class="text-rose-400">{{ getLinkedSlPrice(pos.symbol) ? `$${formatPrice(getLinkedSlPrice(pos.symbol))}` : '—' }}</span>
+                        </div>
+                        <button
+                          @click="openInlineSlEdit(pos)"
+                          class="text-[9.5px] font-sans text-zinc-500 hover:text-zinc-200 underline underline-offset-2"
+                        >
+                          Edit SL
+                        </button>
+                      </div>
+                    </td>
+                    <td class="py-3 px-3 text-right">
+                      <div class="inline-flex items-center justify-end gap-1.5">
+                        <span class="font-bold" :class="pos.unrealizedPnl >= 0 ? 'text-emerald-400' : 'text-rose-400'">
+                          {{ pos.unrealizedPnl >= 0 ? '+' : '' }}${{ pos.unrealizedPnl.toFixed(2) }}
+                        </span>
+                        <button
+                          @click="sharingPosition = pos"
+                          title="Share Position PnL Card"
+                          class="w-6 h-6 rounded-md bg-white/[0.05] hover:bg-white/[0.12] border border-white/[0.08] text-zinc-400 hover:text-white flex items-center justify-center transition-colors"
+                        >
+                          <svg class="w-3 h-3" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8">
+                            <path d="M13 3h4v4M10 10l7-7M17 11v5a1 1 0 01-1 1H4a1 1 0 01-1-1V4a1 1 0 011-1h5" stroke-linecap="round" stroke-linejoin="round" />
+                          </svg>
+                        </button>
+                      </div>
+                    </td>
+                    <td class="py-3 pl-3 pr-4 text-right">
+                      <button
+                        @click="closeSinglePosition(pos)"
+                        :disabled="busy"
+                        class="px-2.5 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-200 font-sans text-[11px] font-semibold transition-colors disabled:opacity-45"
+                      >
+                        Market Close
+                      </button>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <!-- TAB 2: Open Orders (TP ReduceOnly & Conditional SL Table) -->
+            <div v-else-if="bottomTab === 'orders'" class="overflow-x-auto">
+              <div v-if="!traderState?.openOrders?.length" class="py-8 text-center text-xs text-zinc-500">
+                No active limit or conditional orders on Phoenix subaccount #0.
+              </div>
+              <table v-else class="w-full text-left border-collapse font-mono tabular-nums text-[11.5px]">
+                <thead>
+                  <tr class="border-b border-white/[0.06] text-[10px] font-sans uppercase tracking-wider text-zinc-500 bg-[#0B0E14]">
+                    <th class="py-2.5 pl-4 pr-3 font-medium">Market</th>
+                    <th class="py-2.5 px-3 font-medium">Type</th>
+                    <th class="py-2.5 px-3 font-medium">Side</th>
+                    <th class="py-2.5 px-3 font-medium text-right">Price / Trigger</th>
+                    <th class="py-2.5 px-3 font-medium text-right">Size</th>
+                    <th class="py-2.5 pl-3 pr-4 font-medium text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-white/[0.05]">
+                  <tr
+                    v-for="(ord, oIdx) in traderState.openOrders"
+                    :key="ord.id || ord.orderSequenceNumber || oIdx"
+                    class="hover:bg-white/[0.02] transition-colors"
+                  >
+                    <td class="py-2.5 pl-4 pr-3 font-bold text-white">{{ ord.symbol || selectedSymbol }}-PERP</td>
+                    <td class="py-2.5 px-3">
+                      <span
+                        class="px-2 py-0.5 rounded-md text-[10px] font-sans font-bold border"
+                        :class="String(ord.label || '').startsWith('TP')
+                          ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/25'
+                          : ord.isConditional || String(ord.label || '').startsWith('SL')
+                            ? 'bg-rose-500/10 text-rose-300 border-rose-500/25'
+                            : 'bg-white/[0.06] text-zinc-200 border-white/[0.1]'"
+                      >
+                        {{ ord.label || 'LIMIT' }}
                       </span>
-                      <span v-if="row.day < goals.currentSessionDay" class="text-emerald-400 text-[9px]">OK</span>
-                      <span v-else-if="row.day === goals.currentSessionDay" class="px-1 rounded bg-emerald-400 text-[#090B0F] font-bold text-[9px]">TODAY</span>
-                    </div>
-                    <div class="text-xs font-bold text-emerald-300">+${{ row.target_usd.toFixed(2) }}</div>
-                    <div class="text-[10px] text-zinc-500">Eq ${{ row.end_equity.toFixed(0) }}</div>
-                  </button>
-                </div>
+                    </td>
+                    <td class="py-2.5 px-3 text-[10.5px] font-bold" :class="String(ord.side || '').toLowerCase().includes('bid') || String(ord.side || '').toLowerCase().includes('buy') ? 'text-emerald-400' : 'text-rose-400'">
+                      {{ String(ord.side || '').toLowerCase().includes('bid') || String(ord.side || '').toLowerCase().includes('buy') ? 'BUY' : 'SELL' }}
+                    </td>
+                    <td class="py-2.5 px-3 text-right text-zinc-100 font-semibold">
+                      ${{ formatPrice(Number(ord.priceUsd ?? ord.price ?? 0) || (Number(ord.priceInTicks ?? 0) * activeMarket.usd_tick_size)) }}
+                    </td>
+                    <td class="py-2.5 px-3 text-right text-zinc-400">
+                      {{ ord.sizeLabel || `${ord.baseLots ?? ord.size ?? ''} lots` }}
+                    </td>
+                    <td class="py-2.5 pl-3 pr-4 text-right">
+                      <div v-if="editingOrderKey === String(ord.id || ord.orderSequenceNumber || oIdx)" class="inline-flex items-center gap-1 justify-end">
+                        <input
+                          v-model.number="orderEditDraft[editingOrderKey]"
+                          type="number"
+                          step="any"
+                          placeholder="Price $"
+                          class="w-20 h-6 px-1.5 rounded bg-[#090B0F] border border-indigo-400/50 text-[11px] text-white outline-none"
+                        />
+                        <button
+                          @click="editSingleOrderPrice(ord, editingOrderKey)"
+                          :disabled="busy || !(orderEditDraft[editingOrderKey] > 0)"
+                          class="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[10px] font-sans font-bold disabled:opacity-40"
+                        >
+                          Save
+                        </button>
+                        <button
+                          @click="editingOrderKey = null"
+                          class="px-1 py-0.5 text-zinc-500 hover:text-white text-[10px]"
+                        >
+                          ✕
+                        </button>
+                      </div>
+                      <div v-else class="inline-flex items-center gap-1.5 justify-end">
+                        <button
+                          @click="openInlineOrderEdit(ord, String(ord.id || ord.orderSequenceNumber || oIdx))"
+                          :disabled="busy"
+                          class="px-2 py-1 rounded-md bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-zinc-300 hover:text-white font-sans text-[10.5px] font-semibold transition-colors disabled:opacity-40"
+                        >
+                          Edit
+                        </button>
+                        <button
+                          @click="cancelSingleOpenOrder(ord)"
+                          :disabled="busy"
+                          class="px-2 py-1 rounded-md bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-rose-300 font-sans text-[10.5px] font-semibold transition-colors disabled:opacity-40"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <!-- TAB 3: Trade History (Real On-Chain Phoenix Fills) -->
+            <div v-else-if="bottomTab === 'history'" class="overflow-x-auto max-h-64 overflow-y-auto">
+              <div v-if="!traderState?.tradeHistory?.length" class="py-8 text-center text-xs text-zinc-500">
+                {{ protocolStore.walletAddress ? 'No trade fills recorded yet on Phoenix subaccount #0.' : 'Connect your wallet to view your on-chain trade history.' }}
+              </div>
+              <table v-else class="w-full text-left border-collapse font-mono tabular-nums text-[11.5px]">
+                <thead>
+                  <tr class="border-b border-white/[0.06] text-[10px] font-sans uppercase tracking-wider text-zinc-500 bg-[#0B0E14] sticky top-0">
+                    <th class="py-2 pl-4 pr-3 font-medium">Time</th>
+                    <th class="py-2 px-3 font-medium">Market</th>
+                    <th class="py-2 px-3 font-medium">Side</th>
+                    <th class="py-2 px-3 font-medium text-right">Price</th>
+                    <th class="py-2 px-3 font-medium text-right">Size</th>
+                    <th class="py-2 px-3 font-medium text-right">Fee</th>
+                    <th class="py-2 px-3 font-medium text-right">Realized PnL</th>
+                    <th class="py-2 pl-3 pr-4 font-medium text-right">Tx</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-white/[0.05]">
+                  <tr
+                    v-for="tr in traderState.tradeHistory"
+                    :key="tr.id"
+                    class="hover:bg-white/[0.02] transition-colors"
+                  >
+                    <td class="py-2 pl-4 pr-3 text-zinc-400 text-[10.5px]">
+                      {{ tr.tsMs ? new Date(tr.tsMs).toLocaleString([], { month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—' }}
+                    </td>
+                    <td class="py-2 px-3 font-bold text-white">{{ tr.symbol }}-PERP</td>
+                    <td class="py-2 px-3 font-bold text-[10.5px]" :class="tr.side === 'BUY' ? 'text-emerald-400' : 'text-rose-400'">
+                      {{ tr.side }}
+                    </td>
+                    <td class="py-2 px-3 text-right text-zinc-200">${{ formatPrice(tr.price) }}</td>
+                    <td class="py-2 px-3 text-right text-zinc-300">
+                      {{ formatPosSize(tr.size, tr.symbol) }} <span class="text-zinc-500 text-[10px]">{{ tr.symbol }}</span>
+                    </td>
+                    <td class="py-2 px-3 text-right text-zinc-400">${{ tr.feeUsd.toFixed(4) }}</td>
+                    <td class="py-2 px-3 text-right font-bold" :class="tr.realizedPnl >= 0 ? 'text-emerald-400' : 'text-rose-400'">
+                      {{ tr.realizedPnl === 0 ? '—' : `${tr.realizedPnl > 0 ? '+' : '-'}$${Math.abs(tr.realizedPnl).toFixed(2)}` }}
+                    </td>
+                    <td class="py-2 pl-3 pr-4 text-right">
+                      <a
+                        v-if="tr.signature"
+                        :href="`https://solscan.io/tx/${tr.signature}`"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        class="text-sky-400 hover:text-sky-300 underline text-[10.5px]"
+                      >
+                        {{ tr.signature.slice(0, 6) }}…
+                      </a>
+                      <span v-else class="text-zinc-600">—</span>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <!-- TAB 2: Full-Width 20-Session Compounding Roadmap (Real Equity + Real Daily ROI) -->
+            <div v-else class="p-4 space-y-3">
+              <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span class="font-bold text-white">Roadmap +{{ goals.monthlyGoalPct }}% Monthly (20 Sessions)</span>
+                <span v-if="compoundingPlan" class="text-zinc-400 font-mono text-[11px]">
+                  ${{ formatRoadEq(compoundingPlan.initial_capital_usd) }} to ${{ formatRoadEq(compoundingPlan.final_equity_usd) }} (+{{ compoundingPlan.daily_rate_pct.toFixed(2) }}%/day)
+                </span>
               </div>
 
-              <div class="space-y-3 border-t lg:border-t-0 lg:border-l border-white/[0.07] pt-3 lg:pt-0 lg:pl-4">
-                <div class="grid grid-cols-3 gap-2 text-xs font-mono tabular-nums">
-                  <div class="p-2.5 rounded-xl bg-[#090B0F] border border-white/[0.06]">
-                    <div class="text-[10px] text-zinc-500 font-sans">CVD 1m</div>
-                    <div class="font-bold mt-0.5" :class="streamState.cvd1mUsd >= 0 ? 'text-emerald-400' : 'text-rose-400'">
-                      {{ streamState.cvd1mUsd >= 0 ? '+' : '' }}${{ formatCompactUsd(streamState.cvd1mUsd) }}
-                    </div>
-                  </div>
-                  <div class="p-2.5 rounded-xl bg-[#090B0F] border border-white/[0.06]">
-                    <div class="text-[10px] text-zinc-500 font-sans">CVD 5m</div>
-                    <div class="font-bold mt-0.5" :class="streamState.cvd5mUsd >= 0 ? 'text-emerald-400' : 'text-rose-400'">
-                      {{ streamState.cvd5mUsd >= 0 ? '+' : '' }}${{ formatCompactUsd(streamState.cvd5mUsd) }}
-                    </div>
-                  </div>
-                  <div class="p-2.5 rounded-xl bg-[#090B0F] border border-white/[0.06]">
-                    <div class="text-[10px] text-zinc-500 font-sans">Session CVD</div>
-                    <div class="font-bold mt-0.5" :class="streamState.cvdSessionUsd >= 0 ? 'text-emerald-400' : 'text-rose-400'">
-                      {{ streamState.cvdSessionUsd >= 0 ? '+' : '' }}${{ formatCompactUsd(streamState.cvdSessionUsd) }}
-                    </div>
-                  </div>
-                </div>
+              <div v-if="!compoundingPlan?.rows?.length" class="py-6 text-center text-xs text-zinc-500">
+                Deposit USDC to Phoenix subaccount #0 to unlock your live 20-session compounding schedule.
+              </div>
 
-                <div class="space-y-1 text-[11px] font-mono tabular-nums">
-                  <div class="flex justify-between text-[10px] text-zinc-500">
-                    <span>Live Taker Tape ({{ selectedSymbol }})</span>
-                    <span>Notional</span>
-                  </div>
-                  <div v-if="streamState.recentFills.length === 0" class="py-6 text-center text-zinc-500 font-sans">
-                    Connecting fill tape...
-                  </div>
-                  <div
-                    v-for="(f, i) in streamState.recentFills.slice(0, 8)"
-                    :key="`f-${i}`"
-                    class="flex justify-between px-2 py-1 rounded bg-[#090B0F]"
-                  >
-                    <span :class="f.isBuy ? 'text-emerald-400' : 'text-rose-400'">
-                      {{ f.isBuy ? 'BUY ' : 'SELL' }} ${{ formatPrice(f.px) }}
+              <div v-else class="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 gap-2 font-mono tabular-nums text-[11px]">
+                <button
+                  v-for="row in compoundingPlan.rows"
+                  :key="row.day"
+                  @click="selectSessionDay(row.day)"
+                  class="p-2.5 rounded-xl border text-left transition-colors space-y-0.5"
+                  :class="row.day === goals.currentSessionDay
+                    ? (todayNetPnlUsd >= 0
+                        ? 'bg-emerald-500/15 border-emerald-400/50 text-white'
+                        : 'bg-rose-500/15 border-rose-400/50 text-white')
+                    : row.day < goals.currentSessionDay
+                      ? 'bg-[#090B0F]/60 border-emerald-500/20 text-zinc-400'
+                      : 'bg-[#090B0F] border-white/[0.06] text-zinc-300 hover:border-white/20'"
+                >
+                  <div class="flex items-center justify-between text-[10px]">
+                    <span
+                      class="font-bold"
+                      :class="row.day === goals.currentSessionDay
+                        ? (todayNetPnlUsd >= 0 ? 'text-emerald-300' : 'text-rose-300')
+                        : 'text-zinc-400'"
+                    >
+                      Day {{ row.day }}
                     </span>
-                    <span class="text-zinc-300">${{ Math.round(f.usd).toLocaleString() }}</span>
+                    <span v-if="row.day < goals.currentSessionDay" class="text-emerald-400 text-[9px]">OK</span>
+                    <span
+                      v-else-if="row.day === goals.currentSessionDay"
+                      class="px-1 rounded font-bold text-[9px]"
+                      :class="todayNetPnlUsd >= 0 ? 'bg-emerald-400 text-[#090B0F]' : 'bg-rose-400 text-[#090B0F]'"
+                    >
+                      TODAY
+                    </span>
                   </div>
-                </div>
+                  <div v-if="row.day === goals.currentSessionDay" class="text-xs font-bold" :class="todayNetPnlUsd >= 0 ? 'text-emerald-300' : 'text-rose-300'">
+                    {{ todayRoiPct >= 0 ? '+' : '' }}{{ todayRoiPct.toFixed(2) }}%
+                    <span class="text-[10px]">({{ todayNetPnlUsd >= 0 ? '+' : '-' }}${{ Math.abs(todayNetPnlUsd).toFixed(2) }})</span>
+                  </div>
+                  <div v-else class="text-xs font-bold text-emerald-300">
+                    +{{ compoundingPlan.daily_rate_pct.toFixed(2) }}%
+                    <span class="text-[10px] text-emerald-400/80">(+${{ row.target_usd.toFixed(2) }})</span>
+                  </div>
+                  <div class="text-[10px] text-zinc-500">
+                    {{ row.day === goals.currentSessionDay ? `Goal +${compoundingPlan.daily_rate_pct.toFixed(2)}% · ` : '' }}Eq ${{ formatRoadEq(row.end_equity) }}
+                  </div>
+                </button>
               </div>
             </div>
           </div>
         </div>
 
-        <!-- RIGHT: % of Deposited Capital Order Ticket (316px Sticky, Zero Redundancy) -->
-        <aside class="rounded-2xl bg-[#10131A] border border-white/[0.08] p-3.5 space-y-3 xl:sticky xl:top-3">
+        <!-- RIGHT: Compact % of Deposited Capital Order Ticket (272px Sticky) -->
+        <aside class="rounded-2xl bg-[#10131A] border border-white/[0.08] p-3 space-y-2.5 xl:sticky xl:top-3">
           <div class="flex items-center justify-between">
             <h2 class="text-xs font-bold uppercase tracking-wider text-white">Execution · {{ selectedSymbol }}</h2>
             <span class="text-[10.5px] font-mono text-zinc-400">Phoenix CLOB</span>
@@ -524,7 +855,7 @@
                   v-model.number="tpCapitalPct"
                   type="number"
                   min="0.05"
-                  max="50"
+                  max="100"
                   step="0.05"
                   class="w-full h-9 pl-2.5 pr-6 rounded-lg bg-[#090B0F] border border-emerald-500/30 text-sm font-bold font-mono text-emerald-300"
                 />
@@ -547,7 +878,7 @@
                   v-model.number="slCapitalPct"
                   type="number"
                   min="0.05"
-                  max="25"
+                  max="50"
                   step="0.05"
                   class="w-full h-9 pl-2.5 pr-6 rounded-lg bg-[#090B0F] border border-rose-500/30 text-sm font-bold font-mono text-rose-300"
                 />
@@ -609,16 +940,40 @@
             </button>
           </div>
 
+          <!-- Conditional SL Mode Toggle (Native OCO in 1-Target FOK) -->
+          <div v-if="execStyle === 'fok'" class="space-y-1.5">
+            <label class="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-[#090B0F] border border-white/[0.08] text-[11px] cursor-pointer select-none">
+              <span class="text-zinc-300 flex items-center gap-1.5">
+                <span>Attach Conditional Stop-Loss (on-chain)</span>
+                <span v-if="tpMode === 'single' && includeConditionalSl" class="px-1 py-0.5 rounded bg-emerald-500/15 text-emerald-300 font-mono text-[9px] font-bold">OCO</span>
+              </span>
+              <input v-model="includeConditionalSl" type="checkbox" class="accent-emerald-400 rounded" />
+            </label>
+            <div v-if="!includeConditionalSl" class="px-2.5 py-1.5 rounded-lg bg-amber-500/10 border border-amber-500/35 text-[10.5px] text-amber-200">
+              Warning: Entry + TP only (no on-chain SL). Saves ~0.004 SOL ConditionalOrders rent; manage stop-loss manually.
+            </div>
+          </div>
+
           <div v-if="domLimitPrice && execStyle === 'maker'" class="px-2.5 py-1.5 rounded-lg bg-sky-500/10 border border-sky-400/30 flex items-center justify-between text-[11px] font-mono">
             <span class="text-sky-200">Limit DOM: ${{ formatPrice(domLimitPrice) }}</span>
             <button @click="domLimitPrice = null" class="text-zinc-400 hover:text-white underline text-[10px]">Auto</button>
+          </div>
+
+          <div v-if="routerRecommendation" class="px-2.5 py-1.5 rounded-lg bg-[#090B0F] border border-white/[0.08] flex items-center justify-between gap-2 text-[10.5px]">
+            <span class="text-zinc-300">
+              Router: <b class="text-emerald-300">{{ routerRecommendation.style === 'maker' ? 'Post-Only Maker' : 'Instant FOK' }}</b>
+              <span class="text-zinc-500 ml-1">({{ routerRecommendation.reason }})</span>
+            </span>
+            <span class="font-mono text-zinc-400 shrink-0">
+              {{ costBreakdownLabel }}
+            </span>
           </div>
 
           <!-- Deterministic Plan Preview (% Capital + USD) -->
           <div v-if="orderPlan" class="rounded-xl bg-[#090B0F] border border-white/[0.07] p-3 space-y-1.5 text-[11px] font-mono tabular-nums">
             <div class="flex justify-between">
               <span class="text-zinc-400 font-sans">Size ({{ orderPlan.total_base_lots }} lots)</span>
-              <span class="text-white font-bold">{{ orderPlan.total_units.toFixed(3) }} {{ selectedSymbol }} (${{ Math.round(orderPlan.notional_usd).toLocaleString() }})</span>
+              <span class="text-white font-bold">{{ formatPosSize(orderPlan.total_units, selectedSymbol) }} {{ selectedSymbol }} (${{ Math.round(orderPlan.notional_usd).toLocaleString() }})</span>
             </div>
             <div class="flex justify-between">
               <span class="text-zinc-400 font-sans">SL (-{{ ((orderPlan.max_risk_usd / Math.max(1, effectiveEquityUsd)) * 100).toFixed(2) }}%)</span>
@@ -650,6 +1005,10 @@
             </button>
           </div>
 
+          <div v-else-if="executionGateReason" class="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-[11px] text-rose-300">
+            {{ executionGateReason }}
+          </div>
+
           <div v-else-if="orderPlan && !orderPlan.valid" class="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-[11px] text-rose-300">
             {{ orderPlan.gate_reason || orderPlan.error }}
           </div>
@@ -659,7 +1018,7 @@
             class="p-2.5 rounded-xl border text-[11px] flex items-center justify-between gap-2"
             :class="statusMsg.kind === 'error' ? 'bg-rose-500/10 border-rose-500/30 text-rose-300' : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'"
           >
-            <span class="truncate">{{ statusMsg.text }}</span>
+            <span class="break-words min-w-0">{{ statusMsg.text }}</span>
             <a v-if="statusMsg.url" :href="statusMsg.url" target="_blank" rel="noopener noreferrer" class="underline font-bold shrink-0 text-white">Solscan</a>
           </div>
 
@@ -673,10 +1032,10 @@
           <button
             v-else
             @click="executeOrder"
-            :disabled="busy || !orderPlan?.valid"
+            :disabled="busy || !orderPlan?.valid || Boolean(executionGateReason)"
             class="w-full h-10 rounded-xl bg-emerald-400 hover:bg-emerald-300 disabled:opacity-45 text-[#090B0F] text-xs font-bold transition-colors"
           >
-            {{ busy ? 'Compiling & Signing...' : !orderPlan?.valid ? 'RiskGate Blocked' : `Execute (+${((orderPlan.net_target_pnl_usd / Math.max(1e-6, effectiveEquityUsd)) * 100).toFixed(2)}% | +$${orderPlan.net_target_pnl_usd.toFixed(2)})` }}
+            {{ busy ? 'Compiling & Signing...' : (executionGateReason || !orderPlan?.valid) ? 'RiskGate Blocked' : `Execute (+${((orderPlan.net_target_pnl_usd / Math.max(1e-6, effectiveEquityUsd)) * 100).toFixed(2)}% | +$${orderPlan.net_target_pnl_usd.toFixed(2)})` }}
           </button>
           <button
             v-if="effectiveEquityUsd > 0"
@@ -690,6 +1049,13 @@
       </div>
 
     </div>
+
+    <SharePositionModal
+      :position="sharingPosition"
+      :equity-usd="effectiveEquityUsd"
+      :live-mid="sharingPosition && normalizeSymKey(sharingPosition.symbol) === normalizeSymKey(selectedSymbol) ? liveMid : 0"
+      @close="sharingPosition = null"
+    />
   </section>
 </template>
 
@@ -699,14 +1065,18 @@ import { useRoute } from 'vue-router'
 import { Connection } from '@solana/web3.js'
 import CoinIcon from './CoinIcon.vue'
 import PhoenixOrderflowChart from './PhoenixOrderflowChart.vue'
+import SharePositionModal from './SharePositionModal.vue'
 import { useProtocolStore } from '../stores/protocol.js'
 import { ensureWasmLoaded, getWasmSync } from '../core/rust/targetsfiBridge.js'
 import { signAndSendDevnetTransaction } from '../core/domain/SolanaWalletService.js'
+import { sanitizePerpQuery } from '../core/domain/deepLinkSanitizer.js'
 import { FALLBACK_MARKETS } from '../core/phoenix/PhoenixPairEngine.js'
 import {
   MAINNET_RPC_URL,
   PHOENIX_FLIGHT_FEE_BPS,
   buildCancelAllOrdersTx,
+  buildCancelSingleOrderTx,
+  buildEditTpSlOrderTx,
   buildSingleReduceOnlyCloseTx,
   buildTargetPerpAtomicTx,
   createLiveMarketDeltaStream,
@@ -743,6 +1113,46 @@ const tradeSide = ref('buy')
 const tpCapitalPct = ref(0.48)
 const slCapitalPct = ref(0.32)
 const leverageCap = ref(5)
+const includeConditionalSl = ref(true)
+const orderEditDraft = ref({})
+const quickSlDraft = ref({})
+const editingOrderKey = ref(null)
+const editingSlSymbol = ref(null)
+
+function formatPosSize(units, sym) {
+  const n = Number(units) || 0
+  const m = markets.value.find((x) => normalizeSymKey(x.symbol) === normalizeSymKey(sym))
+  const dec = Math.min(6, Math.max(2, Number(m?.baseLotsDecimals ?? 4)))
+  return n.toFixed(dec)
+}
+
+function getLinkedTpPrice(sym) {
+  const key = normalizeSymKey(sym)
+  const found = (traderState.value?.openOrders || []).find(
+    (o) => normalizeSymKey(o.symbol) === key && !o.isConditional && o.reduceOnly && o.priceUsd > 0,
+  )
+  return found ? found.priceUsd : 0
+}
+
+function getLinkedSlPrice(sym) {
+  const key = normalizeSymKey(sym)
+  const found = (traderState.value?.openOrders || []).find(
+    (o) => normalizeSymKey(o.symbol) === key && o.isConditional && o.priceUsd > 0,
+  )
+  return found ? found.priceUsd : 0
+}
+
+function openInlineSlEdit(pos) {
+  const cur = getLinkedSlPrice(pos.symbol)
+  quickSlDraft.value[pos.symbol] = cur > 0 ? cur : Number((pos.entryPrice * (pos.side === 'LONG' ? 0.99 : 1.01)).toFixed(2))
+  editingSlSymbol.value = pos.symbol
+}
+
+function openInlineOrderEdit(ord, key) {
+  const cur = Number(ord.priceUsd ?? ord.price ?? 0) || (Number(ord.priceInTicks ?? 0) * activeMarket.value.usd_tick_size)
+  orderEditDraft.value[key] = cur > 0 ? Number(cur.toFixed(2)) : null
+  editingOrderKey.value = key
+}
 const tpMode = ref('single')
 const execStyle = ref('fok')
 const domLimitPrice = ref(null)
@@ -750,7 +1160,11 @@ const domLimitPrice = ref(null)
 const wasmReady = ref(false)
 const traderState = computed(() => protocolStore.phoenixTraderState)
 const fundingCountdown = ref('00:00')
+const nowMs = ref(Date.now())
+const maxSlippageBps = ref(35)
 const bottomTab = ref('positions')
+const bookTab = ref('book')
+const sharingPosition = ref(null)
 const busy = ref(false)
 const statusMsg = ref(null)
 
@@ -763,7 +1177,7 @@ const goals = ref({
 })
 
 const streamState = shallowRef({
-  symbol: 'BTC',
+  symbol: '',
   bids: [],
   asks: [],
   l2History: [],
@@ -844,6 +1258,7 @@ function openFundsModal(tab = 'deposit') {
 
 function updateFundingCountdown() {
   const now = new Date()
+  nowMs.value = now.getTime()
   const minsLeft = 59 - now.getMinutes()
   const secsLeft = 59 - now.getSeconds()
   fundingCountdown.value = `${String(minsLeft).padStart(2, '0')}:${String(secsLeft).padStart(2, '0')}`
@@ -909,6 +1324,42 @@ const activeMarketOpenOrders = computed(() => {
   return (traderState.value?.openOrders || []).filter((o) => normalizeSymKey(o.symbol) === key)
 })
 
+const hasOrphanReduceOnlyOrders = computed(() =>
+  activeMarketPositions.value.length === 0 &&
+  activeMarketOpenOrders.value.some((o) => o.reduceOnly || o.isConditional),
+)
+
+const bookPanelAsks = computed(() => {
+  const rows = (streamState.value.asks || []).slice(0, 8)
+  let cumUsd = 0
+  const built = rows.map(([p, q]) => {
+    const price = Number(p) || 0
+    const sizeUsd = price * (Number(q) || 0)
+    cumUsd += sizeUsd
+    return { price, sizeUsd, cumUsd }
+  })
+  const maxCum = Math.max(1, cumUsd)
+  return built.map((r) => ({ ...r, depthPct: Math.min(100, (r.cumUsd / maxCum) * 100) })).reverse()
+})
+
+const bookPanelBids = computed(() => {
+  const rows = (streamState.value.bids || []).slice(0, 8)
+  let cumUsd = 0
+  const built = rows.map(([p, q]) => {
+    const price = Number(p) || 0
+    const sizeUsd = price * (Number(q) || 0)
+    cumUsd += sizeUsd
+    return { price, sizeUsd, cumUsd }
+  })
+  const maxCum = Math.max(1, cumUsd)
+  return built.map((r) => ({ ...r, depthPct: Math.min(100, (r.cumUsd / maxCum) * 100) }))
+})
+
+const bookSpreadInfo = computed(() => {
+  const tick = Number(activeMarket.value.usd_tick_size) || 0.01
+  return { tickLabel: tick >= 1 ? `${tick}` : `${tick}` }
+})
+
 const maxMarketLeverage = computed(() => Math.max(1, Math.floor(Number(activeMarket.value.max_leverage) || 20)))
 
 const leveragePresets = computed(() => {
@@ -948,17 +1399,26 @@ const maxDailyLossUsd = computed(() =>
 )
 
 const compoundingPlan = computed(() => {
-  if (!wasmReady.value || effectiveEquityUsd.value <= 0) return null
-  const wasm = getWasmSync()
-  if (!wasm?.wasm_compute_compounding_schedule) return null
-  try {
-    return wasm.wasm_compute_compounding_schedule(
-      effectiveEquityUsd.value,
-      Math.max(1, Number(goals.value.monthlyGoalPct) || 10),
-      20,
-    )
-  } catch {
-    return null
+  const initial = effectiveEquityUsd.value
+  if (!(initial > 0)) return null
+  const monthly = Math.max(1, Number(goals.value.monthlyGoalPct) || 10)
+  const sessions = 20
+  const dailyRate = Math.pow(1 + monthly / 100, 1 / sessions) - 1
+  const rows = []
+  let eq = initial
+  for (let day = 1; day <= sessions; day += 1) {
+    const target_usd = eq * dailyRate
+    const end_equity = eq + target_usd
+    rows.push({ day, start_equity: eq, target_usd, end_equity })
+    eq = end_equity
+  }
+  return {
+    initial_capital_usd: initial,
+    monthly_goal_pct: monthly,
+    sessions,
+    daily_rate_pct: dailyRate * 100,
+    final_equity_usd: eq,
+    rows,
   }
 })
 
@@ -984,6 +1444,9 @@ const activeDailyGoalPct = computed(() =>
 const realizedTodayPct = computed(() =>
   effectiveEquityUsd.value > 0 ? (realizedToday.value / effectiveEquityUsd.value) * 100 : 0,
 )
+const totalUnrealizedPnlUsd = computed(() => Number(traderState.value?.unrealizedPnlUsd || 0))
+const todayNetPnlUsd = computed(() => realizedToday.value + totalUnrealizedPnlUsd.value)
+const todayRoiPct = computed(() => (effectiveEquityUsd.value > 0 ? (todayNetPnlUsd.value / effectiveEquityUsd.value) * 100 : 0))
 
 const dailyGoalHit = computed(() => activeDailyGoalUsd.value > 0 && realizedToday.value >= activeDailyGoalUsd.value)
 const dailyDrawdownLocked = computed(() => maxDailyLossUsd.value > 0 && realizedToday.value <= -maxDailyLossUsd.value)
@@ -1006,6 +1469,80 @@ const deltaBiasClass = computed(() => {
   return 'text-zinc-300 border-white/[0.08]'
 })
 
+const isFeedStale = computed(() => {
+  const sameSym = normalizeSymKey(streamState.value.symbol) === normalizeSymKey(selectedSymbol.value)
+  if (!sameSym || !streamState.value.wsConnected) return true
+  const upd = Number(streamState.value.updatedMs || 0)
+  return upd > 0 && nowMs.value - upd > 5_000
+})
+
+const vwapImpactBps = computed(() => {
+  const units = Number(orderPlan.value?.total_units || 0)
+  if (!(units > 0)) return null
+  const levels = tradeSide.value === 'buy' ? streamState.value.asks : streamState.value.bids
+  if (!Array.isArray(levels) || !levels.length) return null
+  const best = Number(levels[0]?.[0] || 0)
+  if (!(best > 0)) return null
+  let rem = units
+  let notional = 0
+  for (const [px, qty] of levels) {
+    if (rem <= 0) break
+    const take = Math.min(rem, Number(qty) || 0)
+    notional += take * Number(px)
+    rem -= take
+  }
+  if (rem > 1e-9) return Infinity
+  const vwap = notional / units
+  return tradeSide.value === 'buy'
+    ? Math.max(0, ((vwap - best) / best) * 10_000)
+    : Math.max(0, ((best - vwap) / best) * 10_000)
+})
+
+const executionGateReason = computed(() => {
+  if (!orderPlan.value) return ''
+  if (Number(orderPlan.value.total_base_lots || 0) <= 0) {
+    return 'Order size is below Phoenix minimum lot size for this market.'
+  }
+  if (traderState.value?.initialized) {
+    const reqMargin = Number(orderPlan.value.notional_usd || 0) / Math.max(1, Number(leverageCap.value) || 1)
+    const freeCol = Number(traderState.value.freeCollateralUsd || 0)
+    if (reqMargin > freeCol * 1.001) {
+      return `Insufficient free collateral ($${freeCol.toFixed(2)}) for required margin ($${reqMargin.toFixed(2)}).`
+    }
+  }
+  if (execStyle.value === 'fok' && isFeedStale.value) {
+    return 'L2 feed STALE (>5s) — FOK execution blocked (fail-closed).'
+  }
+  if (execStyle.value === 'fok' && vwapImpactBps.value !== null && vwapImpactBps.value > maxSlippageBps.value) {
+    const label = Number.isFinite(vwapImpactBps.value) ? `${vwapImpactBps.value.toFixed(1)} bps` : '>500 bps'
+    return `L2 VWAP slippage (${label}) exceeds ${maxSlippageBps.value} bps ceiling.`
+  }
+  return ''
+})
+
+const spreadBps = computed(() => {
+  const b = Number(streamState.value.bestBid || 0)
+  const a = Number(streamState.value.bestAsk || 0)
+  if (!(b > 0 && a > b)) return 0
+  return ((a - b) / ((a + b) / 2)) * 10_000
+})
+
+const routerRecommendation = computed(() => {
+  const taker = Number(activeMarket.value.taker_fee_bps || 3.5)
+  const maker = Number(activeMarket.value.maker_fee_bps || 0.5)
+  if (spreadBps.value >= 6) {
+    const saveBps = Math.max(0, taker - maker + spreadBps.value * 0.5)
+    return { style: 'maker', reason: `saves ~${saveBps.toFixed(1)}bps` }
+  }
+  return { style: 'fok', reason: `tight ${spreadBps.value.toFixed(1)}bps spread` }
+})
+
+const costBreakdownLabel = computed(() => {
+  const phx = execStyle.value === 'maker' ? Number(activeMarket.value.maker_fee_bps || 0.5) : Number(activeMarket.value.taker_fee_bps || 3.5)
+  const flt = flightEnabled ? PHOENIX_FLIGHT_FEE_BPS : 0
+  return `${spreadBps.value.toFixed(1)}sp+${phx.toFixed(1)}+${flt}bps`
+})
+
 const orderPlan = computed(() => {
   if (!wasmReady.value || effectiveEquityUsd.value <= 0) return null
   const wasm = getWasmSync()
@@ -1021,6 +1558,10 @@ const orderPlan = computed(() => {
     : [{ price: pxFallback * 1.0005, qty: 10_000 }]
 
   try {
+    const wasmMaxLossBudget = Math.max(
+      maxDailyLossUsd.value,
+      tradeRiskUsd.value + Math.abs(Math.min(0, realizedToday.value)) + 0.01,
+    )
     return wasm.wasm_compute_target_perp_order_plan(
       {
         symbol: activeMarket.value.symbol,
@@ -1037,7 +1578,7 @@ const orderPlan = computed(() => {
       effectiveEquityUsd.value,
       activeDailyGoalUsd.value,
       realizedToday.value,
-      maxDailyLossUsd.value,
+      wasmMaxLossBudget,
       tradeTargetUsd.value,
       tradeRiskUsd.value,
       leverageCap.value,
@@ -1057,6 +1598,12 @@ function formatPrice(px) {
   if (n >= 1000) return n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
   if (n >= 10) return n.toFixed(2)
   return n.toFixed(4)
+}
+
+function formatRoadEq(eq) {
+  const n = Number(eq) || 0
+  if (n < 100) return n.toFixed(2)
+  return n.toFixed(0)
 }
 
 function formatCompactUsd(v) {
@@ -1154,6 +1701,10 @@ async function refreshTrader() {
 
 async function simulateRpc() {
   if (!orderPlan.value?.valid) return
+  if (executionGateReason.value) {
+    statusMsg.value = { kind: 'error', text: executionGateReason.value }
+    return
+  }
   busy.value = true
   statusMsg.value = null
   try {
@@ -1164,10 +1715,14 @@ async function simulateRpc() {
       plan: orderPlan.value,
       subaccountIndex: 0,
       style: execStyle.value,
+      includeConditionalSl: includeConditionalSl.value,
     })
-    const sim = await simulatePhoenixTx(built.transaction, MAINNET_RPC_URL)
+    const sim = built.simulation || (await simulatePhoenixTx(built.transaction, MAINNET_RPC_URL))
     if (sim.ok) {
-      statusMsg.value = { kind: 'ok', text: `Simulation OK (${built.ixCount} Ixs · ${sim.unitsConsumed || 0} CU)` }
+      statusMsg.value = {
+        kind: 'ok',
+        text: `Simulation OK (${built.ixCount} Ixs · ${sim.unitsConsumed || 0} CU · limit ${built.computeUnits} · fee ${built.priorityFeeMicroLamports} µL)`,
+      }
     } else {
       statusMsg.value = { kind: 'error', text: sim.reason || 'RPC simulation failed' }
     }
@@ -1178,10 +1733,29 @@ async function simulateRpc() {
   }
 }
 
+async function sendProtectedPerpTx(built) {
+  const sendConn = built.activeRpcUrl && built.activeRpcUrl !== MAINNET_RPC_URL
+    ? new Connection(built.activeRpcUrl, 'confirmed')
+    : mainnetConn
+  return signAndSendDevnetTransaction(built.transaction, sendConn, protocolStore.walletProvider || 'auto', {
+    ...built,
+    securityPolicy: {
+      expectedFeePayer: protocolStore.walletAddress,
+      phoenixProgramId: built.phoenixProgramId,
+      flightProgramId: built.flightProgramId,
+      allowSplToken: false,
+    },
+  })
+}
+
 async function executeOrder() {
   if (!orderPlan.value?.valid) return
   statusMsg.value = null
-  if (!protocolStore.walletAddress || protocolStore.walletMode !== 'connected') {
+  if (executionGateReason.value) {
+    statusMsg.value = { kind: 'error', text: executionGateReason.value }
+    return
+  }
+  if (!(await protocolStore.ensureWalletSigner())) {
     protocolStore.openWalletModal()
     return
   }
@@ -1194,8 +1768,13 @@ async function executeOrder() {
       plan: orderPlan.value,
       subaccountIndex: 0,
       style: execStyle.value,
+      includeConditionalSl: includeConditionalSl.value,
     })
-    const sig = await signAndSendDevnetTransaction(built.transaction, mainnetConn, protocolStore.walletProvider || 'auto', built)
+    if (built.simulation && !built.simulation.ok) {
+      statusMsg.value = { kind: 'error', text: built.simulation.reason || 'Pre-flight simulation failed' }
+      return
+    }
+    const sig = await sendProtectedPerpTx(built)
     statusMsg.value = {
       kind: 'ok',
       text: `Atomic Order executed on Phoenix Mainnet (${built.ixCount} Ixs · ${sig.slice(0, 8)}…)`,
@@ -1210,23 +1789,31 @@ async function executeOrder() {
 }
 
 async function cancelAllMarketOrders() {
-  if (!protocolStore.walletAddress || protocolStore.walletMode !== 'connected') {
+  if (!(await protocolStore.ensureWalletSigner())) {
     protocolStore.openWalletModal()
     return
   }
   busy.value = true
   statusMsg.value = null
   try {
+    const hasLimits = activeMarketOpenOrders.value.some((o) => !o.isConditional)
     const built = await buildCancelAllOrdersTx({
       authority: protocolStore.walletAddress,
       symbol: selectedSymbol.value,
+      hasLimitOrders: hasLimits,
+      includeConditional: true,
       subaccountIndex: 0,
       rpcUrl: MAINNET_RPC_URL,
     })
-    const sig = await signAndSendDevnetTransaction(built.transaction, mainnetConn, protocolStore.walletProvider || 'auto', built)
+    if (built.simulation && !built.simulation.ok) {
+      statusMsg.value = { kind: 'error', text: built.simulation.reason || 'Cancel All simulation failed' }
+      return
+    }
+    const sig = await sendProtectedPerpTx(built)
+    const extraCond = built.conditionalCancelledCount > 0 ? ` (+${built.conditionalCancelledCount} conditional)` : ''
     statusMsg.value = {
       kind: 'ok',
-      text: `Open orders on ${selectedSymbol.value} cancelled`,
+      text: `All open orders on ${selectedSymbol.value} cancelled${extraCond}`,
       url: `https://solscan.io/tx/${sig}`,
     }
     await refreshTrader()
@@ -1238,7 +1825,7 @@ async function cancelAllMarketOrders() {
 }
 
 async function closeSinglePosition(pos) {
-  if (!protocolStore.walletAddress || protocolStore.walletMode !== 'connected') {
+  if (!(await protocolStore.ensureWalletSigner())) {
     protocolStore.openWalletModal()
     return
   }
@@ -1252,11 +1839,131 @@ async function closeSinglePosition(pos) {
       sizeUnits: pos.size,
       subaccountIndex: 0,
     })
-    const sig = await signAndSendDevnetTransaction(built.transaction, mainnetConn, protocolStore.walletProvider || 'auto', built)
+    const sig = await sendProtectedPerpTx(built)
     statusMsg.value = { kind: 'ok', text: `Position ${pos.symbol} closed`, url: `https://solscan.io/tx/${sig}` }
     await refreshTrader()
   } catch (err) {
     statusMsg.value = { kind: 'error', text: err?.message || 'Error closing position' }
+  } finally {
+    busy.value = false
+  }
+}
+
+async function cancelSingleOpenOrder(ord) {
+  if (!(await protocolStore.ensureWalletSigner())) {
+    protocolStore.openWalletModal()
+    return
+  }
+  busy.value = true
+  statusMsg.value = null
+  try {
+    const built = await buildCancelSingleOrderTx({
+      authority: protocolStore.walletAddress,
+      symbol: ord.symbol || selectedSymbol.value,
+      priceInTicks: ord.priceInTicks ?? ord.orderId?.priceInTicks ?? null,
+      orderSequenceNumber: ord.orderSequenceNumber ?? ord.orderId?.orderSequenceNumber ?? null,
+      nodePointer: ord.nodePointer ?? 0,
+      isConditional: Boolean(ord.isConditional || ord.triggerPrice != null),
+      conditionalOrderId: ord.conditionalOrderId ?? ord.id ?? null,
+      conditionalOrderIndex: ord.conditionalOrderIndex ?? null,
+      subaccountIndex: 0,
+      rpcUrl: MAINNET_RPC_URL,
+    })
+    if (built.simulation && !built.simulation.ok) {
+      statusMsg.value = { kind: 'error', text: built.simulation.reason || 'Cancel simulation failed' }
+      return
+    }
+    const sig = await sendProtectedPerpTx(built)
+    statusMsg.value = { kind: 'ok', text: `Order cancelled on ${selectedSymbol.value}`, url: `https://solscan.io/tx/${sig}` }
+    await refreshTrader()
+  } catch (err) {
+    statusMsg.value = { kind: 'error', text: err?.message || 'Error cancelling order' }
+  } finally {
+    busy.value = false
+  }
+}
+
+async function editSingleOrderPrice(ord, draftKey) {
+  const newPx = Number(orderEditDraft.value[draftKey])
+  if (!(newPx > 0)) return
+  if (!(await protocolStore.ensureWalletSigner())) {
+    protocolStore.openWalletModal()
+    return
+  }
+  busy.value = true
+  statusMsg.value = null
+  try {
+    const activePos = activeMarketPositions.value.find((p) => normalizeSymKey(p.symbol) === normalizeSymKey(ord.symbol || selectedSymbol.value))
+    const isAsk = String(ord.side || '').toLowerCase().includes('ask') || String(ord.side || '').toLowerCase().includes('sell')
+    const inferredPosSide = activePos?.side || (isAsk ? 'LONG' : 'SHORT')
+    const orderKind = ord.triggerRole === 'sl' || String(ord.label || '').toUpperCase().startsWith('SL') ? 'sl' : 'tp'
+    const built = await buildEditTpSlOrderTx({
+      authority: protocolStore.walletAddress,
+      symbol: ord.symbol || selectedSymbol.value,
+      kind: orderKind,
+      positionSide: inferredPosSide,
+      newPriceUsd: newPx,
+      baseLots: Number(ord.baseLots ?? ord.sizeInBaseLots ?? 1),
+      isConditional: Boolean(ord.isConditional),
+      cancelOrder: ord.isConditional
+        ? { priceInTicks: ord.priceInTicks ?? null, isConditional: true }
+        : {
+            priceInTicks: ord.priceInTicks ?? ord.orderId?.priceInTicks ?? null,
+            orderSequenceNumber: ord.orderSequenceNumber ?? ord.orderId?.orderSequenceNumber ?? null,
+            nodePointer: ord.nodePointer ?? 0,
+          },
+      subaccountIndex: 0,
+      rpcUrl: MAINNET_RPC_URL,
+    })
+    if (built.simulation && !built.simulation.ok) {
+      statusMsg.value = { kind: 'error', text: built.simulation.reason || 'Order edit simulation failed' }
+      return
+    }
+    const sig = await sendProtectedPerpTx(built)
+    orderEditDraft.value[draftKey] = null
+    editingOrderKey.value = null
+    statusMsg.value = { kind: 'ok', text: `Order updated @ $${formatPrice(newPx)}`, url: `https://solscan.io/tx/${sig}` }
+    await refreshTrader()
+  } catch (err) {
+    statusMsg.value = { kind: 'error', text: err?.message || 'Error editing order' }
+  } finally {
+    busy.value = false
+  }
+}
+
+async function onChartEditLiveOrder({ order, newPriceUsd }) {
+  if (!order || !(newPriceUsd > 0)) return
+  const key = String(order.id || order.orderSequenceNumber || 'chart')
+  orderEditDraft.value[key] = newPriceUsd
+  await editSingleOrderPrice(order, key)
+}
+
+async function updatePositionSl(pos) {
+  const newPx = Number(quickSlDraft.value[pos.symbol])
+  if (!(newPx > 0)) return
+  if (!(await protocolStore.ensureWalletSigner())) {
+    protocolStore.openWalletModal()
+    return
+  }
+  busy.value = true
+  statusMsg.value = null
+  try {
+    const built = await buildEditTpSlOrderTx({
+      authority: protocolStore.walletAddress,
+      symbol: pos.symbol,
+      kind: 'sl',
+      positionSide: pos.side,
+      newPriceUsd: newPx,
+      subaccountIndex: 0,
+      rpcUrl: MAINNET_RPC_URL,
+    })
+    const sig = await sendProtectedPerpTx(built)
+    quickSlDraft.value[pos.symbol] = null
+    editingSlSymbol.value = null
+    statusMsg.value = { kind: 'ok', text: `SL updated for ${pos.symbol} @ $${formatPrice(newPx)}`, url: `https://solscan.io/tx/${sig}` }
+    await refreshTrader()
+  } catch (err) {
+    statusMsg.value = { kind: 'error', text: err?.message || 'Error updating Stop-Loss' }
   } finally {
     busy.value = false
   }
@@ -1270,9 +1977,10 @@ function onDragOrderLevel({ kind, price }) {
   const isLong = tradeSide.value === 'buy'
   if (kind === 'sl' && (isLong ? price >= entry : price <= entry)) return
   if (kind === 'tp' && (isLong ? price <= entry : price >= entry)) return
-  const usdDiff = Math.max(0.1, Math.abs(price - entry) * units)
-  const maxPct = kind === 'sl' ? 25 : 50
-  const pct = Math.min(maxPct, Math.max(0.05, Number(((usdDiff / effectiveEquityUsd.value) * 100).toFixed(2))))
+  const rawUsd = Math.abs(price - entry) * units
+  const netUsd = kind === 'tp' ? Math.max(0.0001, rawUsd - Number(plan?.est_fees_usd || 0)) : Math.max(0.0001, rawUsd)
+  const maxPct = kind === 'sl' ? 50 : 100
+  const pct = Math.min(maxPct, Math.max(0.05, Number(((netUsd / effectiveEquityUsd.value) * 100).toFixed(2))))
   if (kind === 'sl') {
     slCapitalPct.value = pct
   } else if (kind === 'tp') {
@@ -1305,17 +2013,16 @@ function onDomPriceClick({ price, side }) {
 }
 
 function applyRouteQuery() {
-  const qSym = normalizeSymKey(route.query?.sym || '')
-  const matched = qSym ? markets.value.find((m) => normalizeSymKey(m.symbol) === qSym) : null
-  if (matched) selectedSymbol.value = matched.symbol
-  if (route.query?.side === 'sell' || route.query?.side === 'short') tradeSide.value = 'sell'
-  else if (route.query?.side === 'buy' || route.query?.side === 'long') tradeSide.value = 'buy'
+  const clean = sanitizePerpQuery(route.query, markets.value)
+  if (clean.sym) selectedSymbol.value = clean.sym
+  if (clean.side) tradeSide.value = clean.side
+  if (clean.lev !== null) leverageCap.value = clean.lev
   if (effectiveEquityUsd.value > 0) {
-    if (Number(route.query?.risk) > 0) {
-      slCapitalPct.value = Math.min(25, Math.max(0.05, Number(((Number(route.query.risk) / effectiveEquityUsd.value) * 100).toFixed(2))))
+    if (clean.risk !== null) {
+      slCapitalPct.value = Math.min(25, Math.max(0.05, Number(((clean.risk / effectiveEquityUsd.value) * 100).toFixed(2))))
     }
-    if (Number(route.query?.tpUsd) > 0) {
-      tpCapitalPct.value = Math.min(50, Math.max(0.05, Number(((Number(route.query.tpUsd) / effectiveEquityUsd.value) * 100).toFixed(2))))
+    if (clean.tpUsd !== null) {
+      tpCapitalPct.value = Math.min(50, Math.max(0.05, Number(((clean.tpUsd / effectiveEquityUsd.value) * 100).toFixed(2))))
     }
   }
 }
@@ -1360,6 +2067,9 @@ onMounted(async () => {
   clockTimer = setInterval(updateFundingCountdown, 1000)
   document.addEventListener('pointerdown', onDocPointerDown)
 
+  applyRouteQuery()
+  startSymbolStream(selectedSymbol.value)
+
   await ensureWasmLoaded()
   if (isUnmounted) return
   wasmReady.value = true
@@ -1371,7 +2081,7 @@ onMounted(async () => {
     slCapitalPct.value = Number((rate * 0.67).toFixed(2))
   }
   applyRouteQuery()
-  if (normalizeSymKey(streamState.value.symbol) !== normalizeSymKey(selectedSymbol.value)) {
+  if (!stopStream || normalizeSymKey(streamState.value.symbol) !== normalizeSymKey(selectedSymbol.value)) {
     startSymbolStream(selectedSymbol.value)
   }
   traderPoll = setInterval(refreshTrader, 15_000)

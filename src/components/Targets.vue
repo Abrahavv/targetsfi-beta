@@ -4,20 +4,12 @@
     <!-- Main Header: Title + Solana Wallet Sync + Backup/Restore -->
     <div class="max-w-6xl mx-auto flex flex-col lg:flex-row justify-between items-start lg:items-center mb-4 gap-4 animate-fade-in-up">
       <div>
-        <h2 class="text-xl lg:text-2xl font-bold text-white mb-0">{{ t('tg.title') }}</h2>
-        <p class="text-[11px] text-zinc-400">Solana accumulation goals · Rust WASM evaluation + Phoenix PDA sync</p>
+        <h2 class="text-xl lg:text-2xl font-bold text-white mb-0">Portfolio</h2>
+        <p class="text-[11px] text-zinc-400">Solana accumulation goals · Rust WASM evaluation</p>
       </div>
       
       <!-- Action Controls -->
       <div class="flex flex-wrap items-center w-full lg:w-auto gap-2.5">
-        <button
-          @click="syncSolanaWalletTargets"
-          :disabled="syncingWallet"
-          class="bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/40 text-emerald-200 px-3.5 py-2 rounded-xl font-bold transition-all flex items-center justify-center gap-2 tracking-wider text-[10px] uppercase whitespace-nowrap disabled:opacity-50"
-        >
-          <span class="w-1.5 h-1.5 rounded-full" :class="protocolStore.walletAddress ? 'bg-emerald-400' : 'bg-zinc-400'"></span>
-          <span>{{ syncingWallet ? 'Syncing...' : 'Sync Solana Wallet' }}</span>
-        </button>
 
         <!-- Botón Importar JSON -->
         <label class="cursor-pointer bg-[#10131A] border border-white/[0.08] text-white px-3 lg:px-4 py-2 rounded-xl font-bold hover:bg-white/5 hover:border-white/20 transition-all flex items-center justify-center gap-2 tracking-wider text-[9px] lg:text-[10px] uppercase whitespace-nowrap">
@@ -78,7 +70,7 @@
         <!-- FIRST CELL: Form Card -->
         <div class="space-y-4 md:row-span-2">
           <div class="form-card p-4 lg:p-5 rounded-2xl border border-white/[0.08] bg-[#10131A] shadow-xl">
-            <h2 class="text-xl lg:text-2xl font-bold mb-4 text-white text-left">{{ t('tg.title') }}</h2>
+            <h2 class="text-sm font-bold uppercase tracking-wider mb-3.5 text-zinc-300 text-left">Add Target</h2>
             <div class="space-y-4">
               <div class="space-y-1.5 relative">
                 <label class="block text-[10px] font-bold uppercase tracking-wider text-muted" for="coin-select">{{ t('tg.asset') }}</label>
@@ -97,7 +89,7 @@
                     @input="onCoinSearchInput"
                     @blur="closeCoinDropdownDelayed"
                     @keydown.escape="coinDropdownOpen = false"
-                    :placeholder="t('tg.select') + ' (e.g. SOL, BTC, BONK or mint...)'"
+                    placeholder="SOL, BTC, BONK or mint..."
                     autocomplete="off"
                     :class="[
                       'w-full h-[42px] pr-14 border border-white/10 rounded-xl bg-[#090B0F] text-white focus:border-blue-500 transition-colors outline-none text-sm',

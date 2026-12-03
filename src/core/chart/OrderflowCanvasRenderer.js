@@ -123,7 +123,10 @@ function drawSierraMboDom(ctx, mapper, state) {
   const rawAsk = new Float64Array(nBins)
   const rawBid = new Float64Array(nBins)
 
-  const midPx = liveMid > 0 ? liveMid : (minPx + maxPx) * 0.5
+  const bestAskPx = mboAsks[0]?.price || 0
+  const bestBidPx = mboBids[0]?.price || 0
+  const bookMid = bestAskPx > 0 && bestBidPx > 0 ? (bestAskPx + bestBidPx) * 0.5 : (bestAskPx || bestBidPx || 0)
+  const midPx = liveMid > 0 ? liveMid : (bookMid > 0 ? bookMid : (minPx + maxPx) * 0.5)
   const yMid = priceToY(midPx)
   const midBin = Math.max(0, Math.min(nBins - 1, Math.floor((yMid - (plotTop + 2)) / binH)))
 
@@ -168,7 +171,7 @@ function drawSierraMboDom(ctx, mapper, state) {
   const maxBarW = barsW * 0.88
   const barH = Math.max(2, binH - 0.8)
 
-  // 1. Solid Horizontal Bars (#ff3232 Asks above Mid | #2ee89c Bids below Mid)
+  // 1. Solid Horizontal Bars ONLY (#ff3232 Asks above Mid | #2ee89c Bids below Mid)
   for (let i = 0; i <= midBin; i += 1) {
     const v = askBins[i]
     if (v <= 0) continue
@@ -187,6 +190,14 @@ function drawSierraMboDom(ctx, mapper, state) {
   }
 
   // 2. Central Dashed Mid Separator across DOM lane
+  if (mboAsks.length === 0 && mboBids.length === 0) {
+    ctx.font = '10px ui-monospace, monospace'
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.55)'
+    ctx.fillText('Syncing L2…', barsLeft + barsW * 0.5, plotTop + plotH * 0.5)
+  }
+
   if (yMid >= plotTop && yMid <= plotBottom) {
     ctx.save()
     ctx.setLineDash([4, 4])
@@ -502,6 +513,60 @@ function drawPriceTag(ctx, xPos, tagW, y, label, bg, fg) {
   ctx.fillText(label, xPos + 5, y)
 }
 
+function drawSplitOrderPill(ctx, { x, y, leftText, rightText, accentColor, bgColor = 'rgba(11,15,23,0.94)', textColor = '#F8FAFC', rightColor = '#CBD5E1', plotRight }) {
+  ctx.font = 'bold 10px ui-monospace, monospace'
+  const h = 19
+  const padX = 7
+  const leftW = ctx.measureText(leftText).width + padX * 2
+  const hasRight = Boolean(rightText)
+  const rightW = hasRight ? ctx.measureText(rightText).width + padX * 2 : 0
+  const closeW = 20
+  const totalW = leftW + rightW + closeW
+  const bx = Math.max(8, Math.min(plotRight - totalW - 8, x))
+  const by = y - h * 0.5
+
+  ctx.save()
+  ctx.fillStyle = bgColor
+  ctx.beginPath()
+  ctx.roundRect(bx, by, totalW, h, 4)
+  ctx.fill()
+  ctx.strokeStyle = accentColor
+  ctx.lineWidth = 1
+  ctx.stroke()
+
+  ctx.fillStyle = textColor
+  ctx.textAlign = 'left'
+  ctx.textBaseline = 'middle'
+  ctx.fillText(leftText, bx + padX, y + 0.5)
+
+  let divX = bx + leftW
+  if (hasRight) {
+    ctx.strokeStyle = 'rgba(255,255,255,0.14)'
+    ctx.beginPath()
+    ctx.moveTo(divX + 0.5, by + 3)
+    ctx.lineTo(divX + 0.5, by + h - 3)
+    ctx.stroke()
+    ctx.fillStyle = rightColor
+    ctx.fillText(rightText, divX + padX, y + 0.5)
+    divX += rightW
+  }
+
+  ctx.strokeStyle = 'rgba(255,255,255,0.16)'
+  ctx.beginPath()
+  ctx.moveTo(divX + 0.5, by + 3)
+  ctx.lineTo(divX + 0.5, by + h - 3)
+  ctx.stroke()
+  ctx.fillStyle = '#CBD5E1'
+  ctx.textAlign = 'center'
+  ctx.fillText('✕', divX + closeW * 0.5, y + 0.5)
+  ctx.restore()
+
+  return {
+    pillRect: { x: bx, y: by - 2, w: divX - bx, h: h + 4 },
+    closeRect: { x: divX - 1, y: by - 2, w: closeW + 3, h: h + 4 },
+  }
+}
+
 export function drawLayer2(ctx, mapper, state) {
   const { width, height, plotTop, plotRight, plotBottom, priceTagX, priceTagW, showDom, domLayout, minPx, maxPx, idxToX, tsToX, priceToY } = mapper
   const {
@@ -510,7 +575,10 @@ export function drawLayer2(ctx, mapper, state) {
     orderPlan,
     equityUsd = 0,
     domLimitPrice = null,
-    openPositions,
+    openPositions = [],
+    openOrders = [],
+    showDraftPreview = true,
+    draggingLiveOrder = null,
     drawings,
     draftDrawing,
     selectedDrawingId,
@@ -518,6 +586,9 @@ export function drawLayer2(ctx, mapper, state) {
     crosshair,
     magnetPoint,
   } = state
+
+  const hitboxes = []
+  const rightAxisTags = []
 
   ctx.clearRect(0, 0, width, height)
   ctx.save()
@@ -924,10 +995,11 @@ export function drawLayer2(ctx, mapper, state) {
     }
   }
 
-  // 2. Collision-Free Order Plan Lines (% of Deposited Capital) & Open Positions
+  // 2. Draft Order Plan Lines (% of Current Balance) & Live On-Chain Position + TP + SL
   const eqBase = Number(equityUsd) > 0 ? Number(equityUsd) : 0
+  const hasLivePos = Array.isArray(openPositions) && openPositions.length > 0
   const orderItems = []
-  if (orderPlan?.valid && eqBase > 0) {
+  if (showDraftPreview && orderPlan?.valid && eqBase > 0) {
     const entryTag = domLimitPrice > 0 ? 'LIMIT' : 'ENTRY'
     orderItems.push({ px: orderPlan.entry_px, label: `${entryTag} $${formatChartPrice(orderPlan.entry_px)}`, color: 'rgba(148,163,184,0.8)', bg: '#1E293B', fg: '#F8FAFC', dashed: true, w: 1 })
     orderItems.push({ px: orderPlan.est_liq_px, label: `LIQ $${formatChartPrice(orderPlan.est_liq_px)}`, color: 'rgba(249,115,22,0.75)', bg: '#431407', fg: '#FDBA74', dashed: true, w: 1 })
@@ -940,6 +1012,7 @@ export function drawLayer2(ctx, mapper, state) {
       fg: '#FECDD3',
       dashed: false,
       w: 1.5,
+      dragKind: 'sl',
     })
     if (Array.isArray(orderPlan.tp_levels)) {
       orderPlan.tp_levels.forEach((tp, idx) => {
@@ -953,23 +1026,15 @@ export function drawLayer2(ctx, mapper, state) {
           fg: '#A7F3D0',
           dashed: false,
           w: isLast ? 1.5 : 1.15,
+          dragKind: isLast ? 'tp' : null,
         })
       })
     }
   }
-  for (const pos of openPositions || []) {
-    orderItems.push({
-      px: pos.entryPrice,
-      label: `POS ${pos.side} ${pos.unrealizedPnl >= 0 ? '+' : ''}$${pos.unrealizedPnl.toFixed(1)}`,
-      color: pos.side === 'LONG' ? '#22D3EE' : '#F472B6',
-      bg: '#0F172A',
-      fg: '#E2E8F0',
-      dashed: true,
-      w: 1.2,
-    })
-  }
 
   const pills = []
+  ctx.save()
+  if (hasLivePos) ctx.globalAlpha = 0.42
   for (const item of orderItems) {
     const y = drawHLine(item.px, item.color, item.dashed, item.w)
     if (y !== null) {
@@ -996,6 +1061,83 @@ export function drawLayer2(ctx, mapper, state) {
     ctx.textAlign = 'left'
     ctx.textBaseline = 'middle'
     ctx.fillText(p.label, bx + 5, p.pillY)
+    if (p.dragKind) {
+      hitboxes.push({
+        kind: 'drag-draft-line',
+        lineKind: p.dragKind,
+        lineY: p.y,
+        rect: { x: bx - 2, y: p.pillY - 10, w: tw + 4, h: 20 },
+      })
+    }
+  }
+  ctx.restore()
+
+  // 2B. Live On-Chain Position + TP + SL Lines & Phoenix/TradingView Split Pills
+  const primaryPos = hasLivePos ? openPositions[0] : null
+  for (const pos of openPositions || []) {
+    const entry = Number(pos.entryPrice || 0)
+    const yPos = drawHLine(entry, pos.side === 'LONG' ? '#10B981' : '#F43F5E', true, 1.35)
+    if (yPos === null) continue
+    const liveRef = liveMid > 0 ? liveMid : Number(pos.markPrice || entry)
+    const livePnl = pos.side === 'LONG' ? (liveRef - entry) * pos.size : (entry - liveRef) * pos.size
+    const sz = Number(pos.size || 0)
+    const szStr = sz < 0.01 ? sz.toFixed(4) : sz < 1 ? sz.toFixed(3) : sz.toFixed(2)
+    const leftText = `${pos.side === 'LONG' ? 'Long' : 'Short'}: ${szStr} ${pos.symbol} @ $${formatChartPrice(entry)}`
+    const rightText = `PnL: ${livePnl >= 0 ? '+' : '-'}$${Math.abs(livePnl).toFixed(2)}`
+    const accent = pos.side === 'LONG' ? '#10B981' : '#F43F5E'
+    const rects = drawSplitOrderPill(ctx, {
+      x: Math.max(16, plotRight * 0.14),
+      y: yPos,
+      leftText,
+      rightText,
+      accentColor: accent,
+      rightColor: livePnl >= 0 ? '#34D399' : '#FB7185',
+      plotRight,
+    })
+    rightAxisTags.push({
+      y: yPos,
+      label: formatChartPrice(entry),
+      bg: pos.side === 'LONG' ? '#059669' : '#E11D48',
+      fg: '#FFFFFF',
+    })
+    hitboxes.push({ kind: 'close-pos', rect: rects.closeRect, lineY: yPos, payload: pos })
+  }
+
+  for (const ord of openOrders || []) {
+    const isDragged = draggingLiveOrder && String(draggingLiveOrder.order?.id) === String(ord.id)
+    const px = isDragged ? Number(draggingLiveOrder.priceUsd || 0) : Number(ord.priceUsd || 0)
+    if (!(px > 0)) continue
+    const lblUpper = String(ord.label || '').toUpperCase()
+    const isSl = ord.triggerRole === 'sl' || lblUpper.startsWith('SL')
+    const isTp = !isSl && (ord.triggerRole === 'tp' || ord.reduceOnly || lblUpper.startsWith('TP'))
+    const accent = isSl ? '#F43F5E' : isTp ? '#10B981' : '#38BDF8'
+    const yOrd = drawHLine(px, accent, !isDragged, isDragged ? 1.8 : 1.25)
+    if (yOrd === null) continue
+    const estPnl = primaryPos
+      ? (primaryPos.side === 'LONG' ? (px - primaryPos.entryPrice) * primaryPos.size : (primaryPos.entryPrice - px) * primaryPos.size)
+      : null
+    const kindPrefix = isSl ? 'SL · Cond' : isTp ? (ord.isConditional ? 'TP · OCO' : 'TP · Limit') : `Limit · ${ord.side || ''}`
+    const leftText = `${kindPrefix} @ $${formatChartPrice(px)}`
+    const rightText = estPnl !== null
+      ? `Est. ${estPnl >= 0 ? '+' : '-'}$${Math.abs(estPnl).toFixed(2)}`
+      : (ord.sizeLabel || '')
+    const rects = drawSplitOrderPill(ctx, {
+      x: Math.max(18, plotRight * 0.44),
+      y: yOrd,
+      leftText,
+      rightText,
+      accentColor: accent,
+      rightColor: estPnl === null ? '#CBD5E1' : estPnl >= 0 ? '#34D399' : '#FB7185',
+      plotRight,
+    })
+    rightAxisTags.push({
+      y: yOrd,
+      label: formatChartPrice(px),
+      bg: isSl ? '#E11D48' : isTp ? '#059669' : '#0284C7',
+      fg: '#FFFFFF',
+    })
+    hitboxes.push({ kind: 'cancel-order', rect: rects.closeRect, lineY: yOrd, payload: ord })
+    hitboxes.push({ kind: 'drag-live-order', rect: rects.pillRect, lineY: yOrd, payload: ord })
   }
 
   // Subtle Live Mid Line across Chart
@@ -1058,6 +1200,11 @@ export function drawLayer2(ctx, mapper, state) {
   if (yMidTag > 0) {
     drawPriceTag(ctx, priceTagX, priceTagW, yMidTag, formatChartPrice(liveMid), '#FFFFFF', '#05070A')
   }
+  for (const t of rightAxisTags) {
+    if (t.y >= plotTop + 8 && t.y <= plotBottom - 8) {
+      drawPriceTag(ctx, priceTagX, priceTagW, t.y, t.label, t.bg, t.fg)
+    }
+  }
   if (crosshair && crosshair.y >= plotTop && crosshair.y <= plotBottom) {
     if (Math.abs(crosshair.y - yMidTag) >= 14) {
       drawPriceTag(ctx, priceTagX, priceTagW, crosshair.y, formatChartPrice(crosshair.price), '#27272A', '#FAFAFA')
@@ -1074,6 +1221,7 @@ export function drawLayer2(ctx, mapper, state) {
       ctx.fillText(tLabel, crosshair.x, plotBottom + 11)
     }
   }
+  return hitboxes
 }
 
 export function drawSubPaneCanvas(ctx, { width, height, candles, viewStart, viewCount, pane, rightReserve = AXIS_RIGHT_W }) {

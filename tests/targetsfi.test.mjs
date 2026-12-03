@@ -11,7 +11,17 @@ import {
   fetchWalletUsdcBalance,
   isFlightBuilderConfigured,
 } from '../src/core/phoenix/PhoenixNativeService.js'
-import { fetchLivePhoenixAccountState } from '../src/core/phoenix/PhoenixPairEngine.js'
+import {
+  CURATED_PAIR_PRESETS,
+  FALLBACK_MARKETS,
+  computeDeltaRebalancePlan,
+  evaluatePairNetEdge,
+  fetchLivePhoenixAccountState,
+} from '../src/core/phoenix/PhoenixPairEngine.js'
+import {
+  sanitizeDeltaQuery,
+  sanitizePerpQuery,
+} from '../src/core/domain/deepLinkSanitizer.js'
 import {
   isValidSolanaAddress,
   shortenAddress,
@@ -106,6 +116,11 @@ test('PhoenixNativeService: Flight builder authority is configured and fetchWall
   const bal = await fetchWalletUsdcBalance('332xM3WW4ekckVhgLpRExdxoLw9byXgLtN8LNZVV4Uxt')
   assert.equal(typeof bal, 'number')
   assert.ok(Number.isFinite(bal) && bal >= 0)
+  const balFallback = await fetchWalletUsdcBalance(
+    '332xM3WW4ekckVhgLpRExdxoLw9byXgLtN8LNZVV4Uxt',
+    'https://mainnet.helius-rpc.com/?api-key=invalid-test-key',
+  )
+  assert.equal(balFallback, bal)
 })
 
 test('PhoenixNativeService: calcUsdTickSize scales by baseLotsDecimals and buildTargetPerpAtomicTx filters 0-lot TPs', async () => {
@@ -136,6 +151,17 @@ test('PhoenixNativeService: calcUsdTickSize scales by baseLotsDecimals and build
   })
   assert.ok(fokTx.transaction)
   assert.ok(fokTx.wireBytes <= 1232)
+
+  const noSlTx = await buildTargetPerpAtomicTx({
+    authority: SAMPLE_WALLET,
+    market: { symbol: 'SOL' },
+    plan: planWithZeroTp,
+    style: 'fok',
+    includeConditionalSl: false,
+  })
+  assert.ok(noSlTx.transaction)
+  assert.equal(noSlTx.includeConditionalSl, false)
+  assert.ok(noSlTx.ixCount < fokTx.ixCount)
 
   const makerTx = await buildTargetPerpAtomicTx({
     authority: SAMPLE_WALLET,
@@ -200,4 +226,145 @@ test('Zero-Trust API Proxy (api/solana-rpc.js): rejects non-GET and invalid Base
   const resWallet = createMockRes()
   await solanaRpcHandler({ method: 'GET', query: { wallet: 'not_a_pubkey' } }, resWallet)
   assert.equal(resWallet.statusCode, 400)
+})
+
+test('PhoenixPairEngine: evaluatePairNetEdge enforces fail-closed net-of-cost threshold', () => {
+  const pass = evaluatePairNetEdge({
+    expectedReversionBps: 45,
+    spreadABps: 2,
+    spreadBBps: 3,
+    phoenixFeeBps: 3.5,
+    flightFeeBps: 2,
+    slippageBps: 4,
+  })
+  // totalCostBps = 2 + 3 + 2*(3.5 + 2) + 4 = 20 -> netEdgeBps = 25
+  assert.equal(pass.passed, true)
+  assert.equal(pass.totalCostBps, 20)
+  assert.equal(pass.netEdgeBps, 25)
+  assert.equal(pass.reason, '')
+
+  const boundary = evaluatePairNetEdge({
+    expectedReversionBps: 20,
+    spreadABps: 2,
+    spreadBBps: 3,
+    phoenixFeeBps: 3.5,
+    flightFeeBps: 2,
+    slippageBps: 4,
+  })
+  assert.equal(boundary.passed, false)
+  assert.equal(boundary.netEdgeBps, 0)
+  assert.match(boundary.reason, /Fail-closed Edge Gate/)
+
+  const invalid = evaluatePairNetEdge({
+    expectedReversionBps: Number.NaN,
+    spreadABps: -5,
+    spreadBBps: Infinity,
+    phoenixFeeBps: 3.5,
+    flightFeeBps: 2,
+    slippageBps: Number.NaN,
+  })
+  assert.equal(invalid.passed, false)
+  assert.ok(invalid.netEdgeBps < 0)
+})
+
+test('deepLinkSanitizer: validates /perp and /delta query params and rejects malicious inputs', () => {
+  const validPerp = sanitizePerpQuery(
+    { sym: 'sol', side: 'short', risk: '25.5', tpUsd: '100', lev: '999' },
+    FALLBACK_MARKETS,
+  )
+  assert.deepEqual(validPerp, { sym: 'SOL', side: 'sell', risk: 25.5, tpUsd: 100, lev: 25 })
+
+  const badPerp = sanitizePerpQuery(
+    { sym: '<script>alert(1)</script>', side: 'hack', risk: '-5', tpUsd: 'Infinity', lev: 'NaN' },
+    FALLBACK_MARKETS,
+  )
+  assert.deepEqual(badPerp, { sym: null, side: null, risk: null, tpUsd: null, lev: null })
+
+  const validDeltaPreset = sanitizeDeltaQuery(
+    { pair: 'sol-eth', inv: '1', lev: '4', alloc: '0.5', style: 'maker' },
+    FALLBACK_MARKETS,
+    CURATED_PAIR_PRESETS,
+  )
+  assert.deepEqual(validDeltaPreset, {
+    pairId: 'sol-eth',
+    inv: true,
+    longSym: 'ETH',
+    shortSym: 'SOL',
+    lev: 4,
+    alloc: 0.5,
+    style: 'maker',
+  })
+
+  const customDelta = sanitizeDeltaQuery(
+    { long: 'nvda', short: 'tsla', lev: '20', alloc: '5' },
+    FALLBACK_MARKETS,
+    CURATED_PAIR_PRESETS,
+  )
+  assert.deepEqual(customDelta, {
+    pairId: null,
+    inv: false,
+    longSym: 'NVDA',
+    shortSym: 'TSLA',
+    lev: 5,
+    alloc: 1.0,
+    style: null,
+  })
+
+  assert.equal(
+    sanitizeDeltaQuery({ long: 'SOL', short: 'SOL' }, FALLBACK_MARKETS, CURATED_PAIR_PRESETS),
+    null,
+  )
+  assert.equal(
+    sanitizeDeltaQuery({ pair: '../../etc/passwd' }, FALLBACK_MARKETS, CURATED_PAIR_PRESETS),
+    null,
+  )
+})
+
+test('PhoenixPairEngine: evaluatePairNetEdge integrates netFundingCarryBps and computeDeltaRebalancePlan trims excess delta', () => {
+  const carryBoost = evaluatePairNetEdge({
+    expectedReversionBps: 18,
+    netFundingCarryBps: 6,
+    spreadABps: 2,
+    spreadBBps: 3,
+    phoenixFeeBps: 3.5,
+    flightFeeBps: 2,
+    slippageBps: 4,
+  })
+  assert.equal(carryBoost.passed, true)
+  assert.equal(carryBoost.netEdgeBps, 4)
+
+  const carryDrag = evaluatePairNetEdge({
+    expectedReversionBps: 22,
+    netFundingCarryBps: -5,
+    spreadABps: 2,
+    spreadBBps: 3,
+    phoenixFeeBps: 3.5,
+    flightFeeBps: 2,
+    slippageBps: 4,
+  })
+  assert.equal(carryDrag.passed, false)
+  assert.equal(carryDrag.netEdgeBps, -3)
+
+  const neutral = computeDeltaRebalancePlan({
+    openPositions: [
+      { symbol: 'SOL', side: 'LONG', size: 10, markPrice: 100 },
+      { symbol: 'ETH', side: 'SHORT', size: 0.5, markPrice: 2000 },
+    ],
+    markets: FALLBACK_MARKETS,
+  })
+  assert.equal(neutral.needed, false)
+
+  const drifted = computeDeltaRebalancePlan({
+    openPositions: [
+      { symbol: 'SOL', side: 'LONG', size: 12, markPrice: 100 },
+      { symbol: 'ETH', side: 'SHORT', size: 0.5, markPrice: 2000 },
+    ],
+    markets: FALLBACK_MARKETS,
+  })
+  assert.equal(drifted.needed, true)
+  assert.equal(drifted.symbol, 'SOL')
+  assert.equal(drifted.closeSide, 'SELL')
+  assert.equal(drifted.netDeltaUsd, 200)
+  assert.equal(drifted.trimNotionalUsd, 200)
+  assert.equal(drifted.projectedDeltaUsd, 0)
 })

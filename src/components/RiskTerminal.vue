@@ -8,7 +8,7 @@
             <img src="/logos/calculadorariesgo.svg" alt="" class="w-3.5 h-3.5 object-contain" />
           </div>
           <div class="min-w-0">
-            <h1 class="text-xs font-bold tracking-tight text-white truncate">Calculadoras</h1>
+            <h1 class="text-xs font-bold tracking-tight text-white truncate">Calculators</h1>
             <p class="text-[10px] text-zinc-500 truncate">Phoenix · RWA &amp; TradFi</p>
           </div>
         </div>
@@ -60,7 +60,7 @@ const tabs = [
   { key: 'dex',     label: 'Crypto Perp' },
   { key: 'forex',   label: 'Forex / FX' },
   { key: 'cme',     label: 'CME / RWA' },
-  { key: 'ev',      label: 'Valor Esperado' },
+  { key: 'ev',      label: 'Expected Value' },
   { key: 'interes', label: 'Compound Interest' },
 ]
 

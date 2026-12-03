@@ -23,14 +23,23 @@ import {
 import { signWalletMessageBase58 } from '../domain/SolanaWalletService.js'
 import { ensureWasmLoaded, getWasmSync, rustApi } from '../rust/targetsfiBridge.js'
 import {
+  MAINNET_RPC_URL as NATIVE_MAINNET_RPC_URL,
   PHOENIX_BUILDER_AUTHORITY,
+  PHOENIX_FLIGHT_FEE_BPS,
+  PHOENIX_FLIGHT_PROGRAM_ID,
+  PUBLIC_FALLBACK_RPC_URL,
+  calcUsdTickSize,
+  estimatePriorityFeeMicroLamports,
+  getLatestBlockhashWithFallback,
   maybeWrapWithFlight,
+  resolvePhoenixLookupTables,
+  resolvePhoenixProgramId,
 } from './PhoenixNativeService.js'
 
 export const PHOENIX_REFERRAL_CODE = '8199BEQA'
 export const PHOENIX_REFERRAL_URL = `https://phoenix.trade/?code=${PHOENIX_REFERRAL_CODE}`
 export const DEVNET_RPC_URL = 'https://api.devnet.solana.com'
-export const MAINNET_RPC_URL = 'https://solana-rpc.publicnode.com'
+export const MAINNET_RPC_URL = NATIVE_MAINNET_RPC_URL
 export const SPL_MEMO_PROGRAM_ID = new PublicKey('MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr')
 
 export function getPhoenixMarketReferralUrl(symbol = 'SOL') {
@@ -81,7 +90,8 @@ export function computeTargetPerpCompounding({
   monthlyGoalPct = 10,
   sessions = 20,
 }) {
-  const cap = Math.max(25, Number(initialCapitalUsd) || 1000)
+  const rawCap = Number(initialCapitalUsd)
+  const cap = Number.isFinite(rawCap) && rawCap > 0 ? rawCap : 1000
   const mDec = Math.min(1.0, Math.max(0.01, (Number(monthlyGoalPct) || 10) / 100))
   const n = Math.min(30, Math.max(5, Math.round(Number(sessions) || 20)))
 
@@ -405,6 +415,7 @@ export async function fetchLivePairTelemetry(symA, symB) {
   const rateHrBpsB = Number.parseFloat(lastFundB?.fundingRate) || 0
   const fundingAprPctA = (rateHrBpsA * 24 * 365) / 100
   const fundingAprPctB = (rateHrBpsB * 24 * 365) / 100
+  const netFundingHourlyBps = Number((rateHrBpsB - rateHrBpsA).toFixed(4))
 
   const synBid = bookA && bookB ? bookA.bestBid / bookB.bestAsk : pxA / pxB
   const synAsk = bookA && bookB ? bookA.bestAsk / bookB.bestBid : pxA / pxB
@@ -422,6 +433,9 @@ export async function fetchLivePairTelemetry(symA, symB) {
     synAsk,
     synMid,
     synSpreadBps,
+    fundingHourlyBpsA: rateHrBpsA,
+    fundingHourlyBpsB: rateHrBpsB,
+    netFundingHourlyBps,
     fundingAprPctA,
     fundingAprPctB,
     stats,
@@ -545,6 +559,57 @@ export function usdToPriceInTicks(priceUsd, market) {
   return BigInt(Math.max(1, Math.round(priceUsd / tick)))
 }
 
+function finiteNonNeg(val, fallback = 0) {
+  const n = Number(val)
+  return Number.isFinite(n) && n >= 0 ? n : fallback
+}
+
+function roundBps(n) {
+  return Number(n.toFixed(2))
+}
+
+/** Fail-closed gate requiring expected reversion + net funding carry > Spread_A + Spread_B + 2*(PhoenixFee + FlightFee) + Slippage. */
+export function evaluatePairNetEdge({
+  expectedReversionBps,
+  spreadABps,
+  spreadBBps,
+  phoenixFeeBps,
+  flightFeeBps = PHOENIX_FLIGHT_FEE_BPS,
+  slippageBps = 0,
+  netFundingCarryBps = 0,
+}) {
+  const expRev = finiteNonNeg(expectedReversionBps, 0)
+  const sA = finiteNonNeg(spreadABps, 0)
+  const sB = finiteNonNeg(spreadBBps, 0)
+  const phxFee = finiteNonNeg(phoenixFeeBps, 3.5)
+  const fltFee = finiteNonNeg(flightFeeBps, PHOENIX_FLIGHT_FEE_BPS)
+  const slip = finiteNonNeg(slippageBps, 0)
+  const rawCarry = Number(netFundingCarryBps)
+  const carryBps = Number.isFinite(rawCarry) ? Math.max(-500, Math.min(500, rawCarry)) : 0
+
+  const totalCostBps = sA + sB + 2 * (phxFee + fltFee) + slip
+  const grossEdgeBps = expRev + carryBps
+  const netEdgeBps = grossEdgeBps - totalCostBps
+  const passed = Number.isFinite(netEdgeBps) && grossEdgeBps > totalCostBps && netEdgeBps > 0
+  const reason = passed
+    ? ''
+    : `Fail-closed Edge Gate: Reversion+Carry (${roundBps(grossEdgeBps)} bps) ≤ Total Cost (${roundBps(totalCostBps)} bps)`
+
+  return {
+    passed,
+    expectedReversionBps: roundBps(expRev),
+    netFundingCarryBps: roundBps(carryBps),
+    spreadABps: roundBps(sA),
+    spreadBBps: roundBps(sB),
+    phoenixFeeBps: roundBps(phxFee),
+    flightFeeBps: roundBps(fltFee),
+    slippageBps: roundBps(slip),
+    totalCostBps: roundBps(totalCostBps),
+    netEdgeBps: roundBps(netEdgeBps),
+    reason,
+  }
+}
+
 export function computeSyntheticPairPlan({
   marketA,
   marketB,
@@ -557,7 +622,8 @@ export function computeSyntheticPairPlan({
   allowOverride = false,
 }) {
   if (!marketA || !marketB || marketA.symbol === marketB.symbol) {
-    return { valid: false, tradeableSignal: false, error: 'Invalid pair.' }
+    const edgeGate = evaluatePairNetEdge({ expectedReversionBps: 0, spreadABps: 0, spreadBBps: 0, phoenixFeeBps: 3.5 })
+    return { valid: false, tradeableSignal: false, edgeGate, error: 'Invalid pair.' }
   }
 
   const wasm = getWasmSync()
@@ -589,14 +655,17 @@ export function computeSyntheticPairPlan({
         maker_fee_bps: numOr(marketB.makerFeeBps, 0.5),
         max_leverage: numOr(marketB.maxLeverage, 20),
       }
+      const cleanMargin = Math.max(0.5, Number(marginUsd) || 100)
+      const maxPairLev = Math.max(1, Math.min(20, specA.max_leverage, specB.max_leverage))
+      const cleanLev = Math.max(1, Math.min(maxPairLev, Math.trunc(Number(leverage) || 3)))
       const res = wasm.wasm_compute_synthetic_pair_plan(
         specA,
         specB,
         asksA,
         bidsB,
         Number(telemetry?.stats?.olsBeta) || 1.0,
-        Math.max(25, Number(marginUsd) || 1000),
-        Math.max(1, Math.trunc(Number(leverage) || 3)),
+        Math.max(25, cleanMargin),
+        cleanLev,
         weighting === 'equal' ? 'equal' : 'beta',
         executionStyle === 'maker' ? 'maker' : 'fok',
         telemetry?.stats?.rawRust || null,
@@ -604,35 +673,93 @@ export function computeSyntheticPairPlan({
         Boolean(allowOverride),
       )
 
-      const legA = res.leg_a
-      const legB = res.leg_b
+      let legA = res.leg_a
+      let legB = res.leg_b
+      let totalFeeUsd = res.total_fee_usd
+      let netTpPnlUsd = res.net_tp_pnl_usd
+      let netSlPnlUsd = res.net_sl_pnl_usd
+      let microMarginReason = ''
+
+      // Support micro-capital accounts ($0.50–$24.99 USDC) without WASM's $25 floor
+      if (cleanMargin < 25 && legA && legB) {
+        const totalNotional = cleanMargin * cleanLev
+        const olsBeta = Number(telemetry?.stats?.olsBeta) || 1.0
+        const beta = weighting === 'equal' ? 1.0 : Math.min(2.25, Math.max(0.35, olsBeta > 0 ? olsBeta : 1.0))
+        const targetNotionalA = totalNotional * (1 / (1 + beta))
+        const targetNotionalB = totalNotional * (beta / (1 + beta))
+        const scaleA = Math.pow(10, Math.min(9, specA.base_lots_decimals))
+        const scaleB = Math.pow(10, Math.min(9, specB.base_lots_decimals))
+        const lotsA = Math.max(1, Math.round((targetNotionalA / Math.max(1e-9, legA.entry_px)) * scaleA))
+        const lotsB = Math.max(1, Math.round((targetNotionalB / Math.max(1e-9, legB.entry_px)) * scaleB))
+        const unitsA = lotsA / scaleA
+        const unitsB = lotsB / scaleB
+        const notA = unitsA * legA.entry_px
+        const notB = unitsB * legB.entry_px
+        const reqMargin = (notA / Math.max(1, specA.max_leverage)) + (notB / Math.max(1, specB.max_leverage))
+        if (reqMargin > cleanMargin * 1.02) {
+          microMarginReason = `Min 1-lot pair margin is $${reqMargin.toFixed(2)} USDC (allocated $${cleanMargin.toFixed(2)}) — increase allocation %.`
+        }
+        legA = { ...legA, base_lots: lotsA, units: unitsA, notional_usd: notA }
+        legB = { ...legB, base_lots: lotsB, units: unitsB, notional_usd: notB }
+        const vol = notA + notB
+        const feeInBps = isMaker ? (specA.maker_fee_bps + specB.maker_fee_bps) * 0.5 : (specA.taker_fee_bps + specB.taker_fee_bps) * 0.5
+        const feeOutBps = (specA.taker_fee_bps + specB.taker_fee_bps) * 0.5
+        totalFeeUsd = vol * ((feeInBps + feeOutBps) / 10_000)
+        const grossTp = unitsA * (legA.tp_px - legA.entry_px) + unitsB * (legB.entry_px - legB.tp_px)
+        const slipUsd = isMaker ? 0 : vol * ((res.vwap_impact_bps || 0) / 10_000) * 0.5
+        netTpPnlUsd = grossTp - totalFeeUsd - slipUsd
+        netSlPnlUsd = -((vol * 0.5) * ((res.stop_divergence_bps || 200) / 10_000) + totalFeeUsd + slipUsd)
+      }
+
       const fundA = telemetry?.fundingAprPctA || 0
       const fundB = telemetry?.fundingAprPctB || 0
-      const cleanMargin = Math.max(25, Number(marginUsd) || 1000)
       const exactNotionalA = legA?.notional_usd || 0
       const exactNotionalB = legB?.notional_usd || 0
       const netCarryUsdPerYear = exactNotionalB * (fundB / 100) - exactNotionalA * (fundA / 100)
       const netCarryAprOnMarginPct = (netCarryUsdPerYear / cleanMargin) * 100
 
+      const netFundingHourlyBps = Number(telemetry?.netFundingHourlyBps ?? 0)
+      const expectedHoldHours = Math.min(72, Math.max(1, Number(telemetry?.stats?.halfLifeHours) || 12))
+      const netFundingCarryBps = Number((netFundingHourlyBps * expectedHoldHours).toFixed(2))
+
+      const edgeGate = evaluatePairNetEdge({
+        expectedReversionBps: res.expected_reversion_bps,
+        spreadABps: isMaker ? 0 : (telemetry?.bookA?.spreadBps ?? 1.0),
+        spreadBBps: isMaker ? 0 : (telemetry?.bookB?.spreadBps ?? 1.0),
+        phoenixFeeBps: isMaker
+          ? (specA.maker_fee_bps + specB.maker_fee_bps) / 2
+          : (specA.taker_fee_bps + specB.taker_fee_bps) / 2,
+        flightFeeBps: PHOENIX_FLIGHT_FEE_BPS,
+        slippageBps: isMaker ? 0 : (res.vwap_impact_bps || 0),
+        netFundingCarryBps,
+      })
+      const tradeableSignal = !microMarginReason && Boolean(res.tradeable_signal) && edgeGate.passed
+      const valid = !microMarginReason && (allowOverride ? true : tradeableSignal)
+      const signalGateReason = microMarginReason || (!edgeGate.passed ? edgeGate.reason : (res.signal_gate_reason || ''))
+
       return {
-        valid: res.valid,
-        tradeableSignal: res.tradeable_signal,
-        signalGateReason: res.signal_gate_reason || '',
-        error: res.error || '',
+        valid,
+        tradeableSignal,
+        signalGateReason,
+        error: valid ? '' : (signalGateReason || res.error || ''),
         executionStyle,
-        regimeWarning: res.signal_gate_reason || '',
+        regimeWarning: signalGateReason,
         marginUsd: cleanMargin,
-        leverage: Math.max(1, Math.trunc(Number(leverage) || 3)),
+        leverage: cleanLev,
         weighting,
         vwapImpactBps: res.vwap_impact_bps,
         expectedReversionBps: res.expected_reversion_bps,
         stopDivergenceBps: res.stop_divergence_bps,
-        netEdgeBps: res.net_edge_bps,
-        netTpPnlUsd: res.net_tp_pnl_usd,
-        netSlPnlUsd: res.net_sl_pnl_usd,
+        netFundingHourlyBps,
+        netFundingCarryBps,
+        totalCostBps: edgeGate.totalCostBps,
+        netEdgeBps: edgeGate.netEdgeBps,
+        edgeGate,
+        netTpPnlUsd,
+        netSlPnlUsd,
         rrRatio: res.rr_ratio,
         timeStopHours: res.time_stop_hours,
-        totalFeeUsd: res.total_fee_usd,
+        totalFeeUsd,
         requiredSpreadReversionPct: res.required_spread_reversion_pct,
         netCarryAprOnMarginPct,
         exactTotalVolumeUsd: exactNotionalA + exactNotionalB,
@@ -672,13 +799,16 @@ export function computeSyntheticPairPlan({
           : null,
       }
     } catch (err) {
-      return { valid: false, tradeableSignal: false, error: err?.message || 'Rust WASM calculation error.' }
+      const edgeGate = evaluatePairNetEdge({ expectedReversionBps: 0, spreadABps: 0, spreadBBps: 0, phoenixFeeBps: 3.5 })
+      return { valid: false, tradeableSignal: false, edgeGate, error: err?.message || 'Rust WASM calculation error.' }
     }
   }
 
+  const edgeGate = evaluatePairNetEdge({ expectedReversionBps: 0, spreadABps: 0, spreadBBps: 0, phoenixFeeBps: 3.5 })
   return {
     valid: false,
     tradeableSignal: false,
+    edgeGate,
     signalGateReason: 'Initializing Rust WASM quantitative engine...',
     error: 'Initializing Rust WASM quantitative engine...',
   }
@@ -860,16 +990,43 @@ export async function compileAtomicPairInstructions({
         cancelExisting: true,
       },
     })
-    kitIxs = [closeIocA, closeIocB]
+    const [wrappedCloseA, wrappedCloseB] = await Promise.all([
+      maybeWrapWithFlight(closeIocA, authorityAddress, client, snap),
+      maybeWrapWithFlight(closeIocB, authorityAddress, client, snap),
+    ])
+    kitIxs = [wrappedCloseA, wrappedCloseB]
   } else if (plan.executionStyle === 'fok') {
     const lotsA = BigInt(plan.legA.baseLots)
     const lotsB = BigInt(plan.legB.baseLots)
+
+    // Refresh live L2 top-of-book (1.5s ceiling) so FOK limit ticks never fail with OrderIocMinimumNotMet (24578) on volatile moves
+    const [freshObA, freshObB] = await Promise.allSettled([
+      Promise.race([
+        client.api.orderbook().getOrderbook(mktA.symbol),
+        new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 1500)),
+      ]),
+      Promise.race([
+        client.api.orderbook().getOrderbook(mktB.symbol),
+        new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 1500)),
+      ]),
+    ])
+    const usdTickA = calcUsdTickSize(mktA.tickSize, mktA.baseLotsDecimals ?? 2)
+    const usdTickB = calcUsdTickSize(mktB.tickSize, mktB.baseLotsDecimals ?? 2)
+    const liveAskA = freshObA.status === 'fulfilled' ? Number(freshObA.value?.asks?.[0]?.price ?? freshObA.value?.asks?.[0]?.[0] ?? 0) : 0
+    const liveBidB = freshObB.status === 'fulfilled' ? Number(freshObB.value?.bids?.[0]?.price ?? freshObB.value?.bids?.[0]?.[0] ?? 0) : 0
+    const fokTicksA = liveAskA > 0
+      ? BigInt(Math.max(1, Math.ceil((liveAskA * 1.005) / usdTickA)))
+      : (plan.legA.fokLimitTicks * 10050n) / 10000n
+    const rawFokB = liveBidB > 0
+      ? BigInt(Math.max(1, Math.floor((liveBidB * 0.995) / usdTickB)))
+      : (plan.legB.fokLimitTicks * 9950n) / 10000n
+    const fokTicksB = rawFokB > 0n ? rawFokB : 1n
 
     const fokA = buildPlaceMarketOrderIx({
       ...sharedBaseA,
       orderPacket: {
         side: Side.Bid,
-        priceInTicks: plan.legA.fokLimitTicks,
+        priceInTicks: fokTicksA,
         numBaseLots: lotsA,
         numQuoteLots: null,
         minBaseLotsToFill: lotsA,
@@ -887,7 +1044,7 @@ export async function compileAtomicPairInstructions({
       ...sharedBaseB,
       orderPacket: {
         side: Side.Ask,
-        priceInTicks: plan.legB.fokLimitTicks,
+        priceInTicks: fokTicksB,
         numBaseLots: lotsB,
         numQuoteLots: null,
         minBaseLotsToFill: lotsB,
@@ -968,7 +1125,11 @@ export async function compileAtomicPairInstructions({
       },
     })
 
-    kitIxs = [makerA, makerB]
+    const [wrappedMakerA, wrappedMakerB] = await Promise.all([
+      maybeWrapWithFlight(makerA, authorityAddress, client, snap),
+      maybeWrapWithFlight(makerB, authorityAddress, client, snap),
+    ])
+    kitIxs = [wrappedMakerA, wrappedMakerB]
   }
 
   const web3Ixs = kitIxs.map(kitInstructionToWeb3)
@@ -1011,7 +1172,13 @@ export async function buildAtomicPairMainnetTx({
     action,
   })
 
-  const conn = externalConn || new Connection(MAINNET_RPC_URL, 'confirmed')
+  const { conn, blockhash, lastValidBlockHeight, activeRpcUrl } = externalConn
+    ? await externalConn
+        .getLatestBlockhash('confirmed')
+        .then((bh) => ({ conn: externalConn, ...bh, activeRpcUrl: MAINNET_RPC_URL }))
+        .catch(() => getLatestBlockhashWithFallback(PUBLIC_FALLBACK_RPC_URL))
+    : await getLatestBlockhashWithFallback(MAINNET_RPC_URL)
+
   const extraPreIxs = []
   if (action === 'open' && plan.executionStyle === 'fok') {
     const client = getPhoenixClient()
@@ -1032,29 +1199,54 @@ export async function buildAtomicPairMainnetTx({
     }
   }
 
-  const { blockhash, lastValidBlockHeight } = await conn.getLatestBlockhash('confirmed')
-  const msg = new TransactionMessage({
-    payerKey: payer,
-    recentBlockhash: blockhash,
-    instructions: [
-      ComputeBudgetProgram.setComputeUnitLimit({ units: 450_000 }),
-      ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 15_000 }),
-      ...extraPreIxs,
-      ...compiled.web3Ixs,
-    ],
-  }).compileToV0Message()
+  const priorityFeeMicroLamports = await estimatePriorityFeeMicroLamports(conn)
 
-  const tx = new VersionedTransaction(msg)
-  const wireBytesLength = tx.serialize().byteLength
-  if (wireBytesLength > 1232) {
-    throw new Error(`Transaction exceeds Solana 1232-byte MTU (${wireBytesLength} bytes)`)
+  const compileWithBudget = (units, lookupTables = []) => {
+    const msg = new TransactionMessage({
+      payerKey: payer,
+      recentBlockhash: blockhash,
+      instructions: [
+        ComputeBudgetProgram.setComputeUnitLimit({ units }),
+        ComputeBudgetProgram.setComputeUnitPrice({ microLamports: priorityFeeMicroLamports }),
+        ...extraPreIxs,
+        ...compiled.web3Ixs,
+      ],
+    }).compileToV0Message(lookupTables)
+    const vtx = new VersionedTransaction(msg)
+    return { tx: vtx, wireBytes: vtx.serialize().byteLength }
   }
-  compiled.wireBytesLength = wireBytesLength
+
+  let lookupTables = []
+  let probe = compileWithBudget(1_400_000, lookupTables)
+  if (probe.wireBytes >= 1050) {
+    lookupTables = await resolvePhoenixLookupTables(conn, cachedExchangeSnapshot)
+    if (lookupTables.length > 0) {
+      probe = compileWithBudget(1_400_000, lookupTables)
+    }
+  }
+  if (probe.wireBytes > 1232) {
+    throw new Error(`Transaction exceeds Solana 1232-byte MTU (${probe.wireBytes} bytes)`)
+  }
+
+  const sim = await simulateMainnetTransaction(probe.tx, conn).catch(() => ({ ok: false, unitsConsumed: 0 }))
+  const cuConsumed = Number(sim.unitsConsumed || 0)
+  const computeUnits = sim.ok && cuConsumed > 0
+    ? Math.min(1_400_000, Math.max(250_000, Math.ceil(cuConsumed * 1.25)))
+    : 550_000
+  const finalBuilt = compileWithBudget(computeUnits, lookupTables)
+  compiled.wireBytesLength = finalBuilt.wireBytes
 
   return {
-    transaction: tx,
+    transaction: finalBuilt.tx,
     blockhash,
     lastValidBlockHeight,
+    activeRpcUrl,
+    computeUnits,
+    priorityFeeMicroLamports,
+    altUsed: lookupTables.length > 0,
+    simulation: sim,
+    phoenixProgramId: resolvePhoenixProgramId(cachedExchangeSnapshot, getPhoenixClient()),
+    flightProgramId: PHOENIX_FLIGHT_PROGRAM_ID,
     compiled,
   }
 }
@@ -1519,14 +1711,19 @@ export async function buildCancelAllOrdersTx({ account, symbol, connection: exte
     authority: payer.toBase58(),
     symbol,
   })
-  const conn = externalConn || new Connection(MAINNET_RPC_URL, 'confirmed')
-  const { blockhash, lastValidBlockHeight } = await conn.getLatestBlockhash('confirmed')
+  const { conn, blockhash, lastValidBlockHeight, activeRpcUrl } = externalConn
+    ? await externalConn
+        .getLatestBlockhash('confirmed')
+        .then((bh) => ({ conn: externalConn, ...bh, activeRpcUrl: MAINNET_RPC_URL }))
+        .catch(() => getLatestBlockhashWithFallback(PUBLIC_FALLBACK_RPC_URL))
+    : await getLatestBlockhashWithFallback(MAINNET_RPC_URL)
+  const priorityFeeMicroLamports = await estimatePriorityFeeMicroLamports(conn)
   const msg = new TransactionMessage({
     payerKey: payer,
     recentBlockhash: blockhash,
     instructions: [
-      ComputeBudgetProgram.setComputeUnitLimit({ units: 150_000 }),
-      ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 15_000 }),
+      ComputeBudgetProgram.setComputeUnitLimit({ units: 180_000 }),
+      ComputeBudgetProgram.setComputeUnitPrice({ microLamports: priorityFeeMicroLamports }),
       kitInstructionToWeb3(cancelIx),
     ],
   }).compileToV0Message()
@@ -1535,19 +1732,167 @@ export async function buildCancelAllOrdersTx({ account, symbol, connection: exte
     transaction: new VersionedTransaction(msg),
     blockhash,
     lastValidBlockHeight,
+    activeRpcUrl,
+    priorityFeeMicroLamports,
+    phoenixProgramId: resolvePhoenixProgramId(cachedExchangeSnapshot, client),
+    flightProgramId: PHOENIX_FLIGHT_PROGRAM_ID,
+  }
+}
+
+/** Computes a minimal ReduceOnly rebalance leg to bring Net Account Delta back toward $0. */
+export function computeDeltaRebalancePlan({ openPositions = [], markets = [] }) {
+  if (!Array.isArray(openPositions) || openPositions.length === 0) {
+    return { needed: false, netDeltaUsd: 0, reason: 'No open positions to rebalance.' }
+  }
+  let netDeltaUsd = 0
+  for (const pos of openPositions) {
+    const px = Number(pos.markPrice || pos.entryPrice) || 0
+    const notional = Math.abs(Number(pos.size) || 0) * px
+    netDeltaUsd += String(pos.side).toUpperCase() === 'LONG' ? notional : -notional
+  }
+  if (Math.abs(netDeltaUsd) < 5) {
+    return { needed: false, netDeltaUsd: Number(netDeltaUsd.toFixed(2)), reason: 'Account is already delta-neutral (< $5 drift).' }
+  }
+
+  const targetSide = netDeltaUsd > 0 ? 'LONG' : 'SHORT'
+  const candidates = openPositions
+    .filter((p) => String(p.side).toUpperCase() === targetSide && Number(p.size) > 0 && Number(p.markPrice || p.entryPrice) > 0)
+    .sort((a, b) => (Number(b.size) * Number(b.markPrice || b.entryPrice)) - (Number(a.size) * Number(a.markPrice || a.entryPrice)))
+
+  const chosen = candidates[0]
+  if (!chosen) {
+    return { needed: false, netDeltaUsd: Number(netDeltaUsd.toFixed(2)), reason: 'No reducible position found for delta drift.' }
+  }
+
+  const markPrice = Number(chosen.markPrice || chosen.entryPrice)
+  const mkt = markets.find((m) => String(m.symbol || '').toUpperCase() === String(chosen.symbol || '').toUpperCase())
+  const lotDecimals = Number(mkt?.baseLotsDecimals ?? 2)
+  const lotScale = Math.pow(10, lotDecimals)
+  const desiredUnits = Math.min(Number(chosen.size), Math.abs(netDeltaUsd) / markPrice)
+  const baseLots = Math.max(1, Math.floor(desiredUnits * lotScale))
+  const exactUnits = baseLots / lotScale
+  const trimNotionalUsd = Number((exactUnits * markPrice).toFixed(2))
+
+  return {
+    needed: true,
+    symbol: chosen.symbol,
+    positionSide: targetSide,
+    closeSide: targetSide === 'LONG' ? 'SELL' : 'BUY',
+    markPrice,
+    baseLots,
+    exactUnits,
+    trimNotionalUsd,
+    netDeltaUsd: Number(netDeltaUsd.toFixed(2)),
+    projectedDeltaUsd: Number((netDeltaUsd + (targetSide === 'LONG' ? -trimNotionalUsd : trimNotionalUsd)).toFixed(2)),
+  }
+}
+
+/** Builds a minimal 1-click atomic ReduceOnly tx to bring Net Account Delta back toward $0. */
+export async function buildDeltaRebalanceTx({ account, openPositions = [], markets = [], connection: externalConn = null }) {
+  const payer = new PublicKey(String(account || '').trim())
+  const plan = computeDeltaRebalancePlan({ openPositions, markets })
+  if (!plan.needed) throw new Error(plan.reason || 'Delta rebalance not required.')
+
+  const client = getPhoenixClient()
+  const snap = cachedExchangeSnapshot || (await client.api.exchange().getSnapshot())
+  cachedExchangeSnapshot = snap
+  const mktSnap = snap.markets.find((m) => String(m.symbol || '').toUpperCase() === String(plan.symbol).toUpperCase())
+  if (!mktSnap) throw new Error(`Market ${plan.symbol} not found on Phoenix`)
+
+  const traderAccount = await client.pda.getTraderAddress({
+    authority: payer.toBase58(),
+    traderPdaIndex: 0,
+    subaccountIndex: 0,
+  })
+  const isCloseLong = plan.positionSide === 'LONG'
+  const usdTick = (Number(mktSnap.tickSize) || 100) * Math.pow(10, Number(mktSnap.baseLotsDecimals ?? 2) - 6)
+  const slipPx = isCloseLong ? plan.markPrice * 0.992 : plan.markPrice * 1.008
+  const limitTicks = BigInt(Math.max(1, Math.round(slipPx / usdTick)))
+
+  const rawIx = buildPlaceMarketOrderIx({
+    trader: payer.toBase58(),
+    traderAccount,
+    perpAssetMap: snap.exchange.perpAssetMap,
+    orderbook: mktSnap.marketPubkey,
+    splineCollection: mktSnap.splinePubkey,
+    activeTraderBuffer: snap.exchange.activeTraderBuffer,
+    globalTraderIndex: snap.exchange.globalTraderIndex,
+    orderPacket: {
+      side: isCloseLong ? Side.Ask : Side.Bid,
+      priceInTicks: limitTicks,
+      numBaseLots: BigInt(plan.baseLots),
+      numQuoteLots: null,
+      minBaseLotsToFill: 1n,
+      minQuoteLotsToFill: 0n,
+      selfTradeBehavior: SelfTradeBehavior.DecrementTake,
+      matchLimit: null,
+      clientOrderId: BigInt(Date.now()),
+      lastValidSlot: null,
+      orderFlags: OrderFlags.ReduceOnly,
+      cancelExisting: false,
+    },
+  })
+  const wrappedIx = await maybeWrapWithFlight(rawIx, payer.toBase58(), client, snap)
+
+  const { conn, blockhash, lastValidBlockHeight, activeRpcUrl } = externalConn
+    ? await externalConn
+        .getLatestBlockhash('confirmed')
+        .then((bh) => ({ conn: externalConn, ...bh, activeRpcUrl: MAINNET_RPC_URL }))
+        .catch(() => getLatestBlockhashWithFallback(PUBLIC_FALLBACK_RPC_URL))
+    : await getLatestBlockhashWithFallback(MAINNET_RPC_URL)
+  const priorityFeeMicroLamports = await estimatePriorityFeeMicroLamports(conn)
+  const buildTx = (units) =>
+    new VersionedTransaction(
+      new TransactionMessage({
+        payerKey: payer,
+        recentBlockhash: blockhash,
+        instructions: [
+          ComputeBudgetProgram.setComputeUnitLimit({ units }),
+          ComputeBudgetProgram.setComputeUnitPrice({ microLamports: priorityFeeMicroLamports }),
+          kitInstructionToWeb3(wrappedIx),
+        ],
+      }).compileToV0Message(),
+    )
+
+  const probeTx = buildTx(400_000)
+  const sim = await simulateMainnetTransaction(probeTx, conn).catch(() => ({ ok: false, unitsConsumed: 0 }))
+  const cuConsumed = Number(sim.unitsConsumed || 0)
+  const computeUnits = sim.ok && cuConsumed > 0
+    ? Math.min(1_000_000, Math.max(180_000, Math.ceil(cuConsumed * 1.25)))
+    : 280_000
+
+  return {
+    transaction: buildTx(computeUnits),
+    blockhash,
+    lastValidBlockHeight,
+    activeRpcUrl,
+    computeUnits,
+    priorityFeeMicroLamports,
+    simulation: sim,
+    phoenixProgramId: resolvePhoenixProgramId(snap, client),
+    flightProgramId: PHOENIX_FLIGHT_PROGRAM_ID,
+    plan,
   }
 }
 
 export async function simulateMainnetTransaction(transaction, externalConn = null) {
-  const conn = externalConn || new Connection(MAINNET_RPC_URL, 'confirmed')
-  const sim = await conn.simulateTransaction(transaction, {
-    replaceRecentBlockhash: true,
-    sigVerify: false,
-  })
-  return {
-    ok: !sim?.value?.err,
-    err: sim?.value?.err || null,
-    unitsConsumed: sim?.value?.unitsConsumed || 0,
-    logs: sim?.value?.logs || [],
+  const endpoints = externalConn ? [externalConn, new Connection(PUBLIC_FALLBACK_RPC_URL, 'confirmed')] : [new Connection(MAINNET_RPC_URL, 'confirmed'), new Connection(PUBLIC_FALLBACK_RPC_URL, 'confirmed')]
+  let lastErr = null
+  for (const conn of endpoints) {
+    try {
+      const sim = await conn.simulateTransaction(transaction, {
+        replaceRecentBlockhash: true,
+        sigVerify: false,
+      })
+      return {
+        ok: !sim?.value?.err,
+        err: sim?.value?.err || null,
+        unitsConsumed: Number(sim?.value?.unitsConsumed || 0),
+        logs: sim?.value?.logs || [],
+      }
+    } catch (err) {
+      lastErr = err
+    }
   }
+  return { ok: false, err: lastErr?.message || 'RPC simulation failed', unitsConsumed: 0, logs: [] }
 }

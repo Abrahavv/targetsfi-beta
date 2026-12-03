@@ -48,6 +48,14 @@
           >
             MBO DOM
           </button>
+          <button
+            @click="showDraftPreview = !showDraftPreview"
+            class="px-2 py-1 rounded-lg border text-[11px] font-semibold transition-colors"
+            :class="showDraftPreview ? 'bg-indigo-500/20 border-indigo-400/45 text-indigo-200' : 'bg-[#090B0F] border-white/[0.08] text-zinc-400 hover:text-white'"
+            title="Toggle pre-execution SL/TP draft preview lines on chart"
+          >
+            Preview
+          </button>
         </div>
 
         <div class="hidden sm:block w-px h-4 bg-white/[0.1] mx-0.5"></div>
@@ -359,7 +367,7 @@
         <div
           ref="plotWrap"
           class="relative w-full"
-          :style="{ height: isFullscreen ? 'calc(100vh - 165px)' : '520px' }"
+          :style="{ height: isFullscreen ? 'calc(100vh - 165px)' : '405px' }"
         >
           <canvas ref="canvas0" class="absolute inset-0 w-full h-full pointer-events-none"></canvas>
           <canvas ref="canvas1" class="absolute inset-0 w-full h-full pointer-events-none"></canvas>
@@ -376,7 +384,7 @@
           ></canvas>
 
           <!-- Top-Left Live OHLCV + Orderflow HUD -->
-          <div class="pointer-events-none absolute top-1.5 left-2.5 right-20 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] font-mono tabular-nums z-10">
+          <div class="pointer-events-none absolute top-1.5 left-2.5 right-36 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] font-mono tabular-nums z-10">
             <span class="font-bold text-white">{{ symbol }}-PERP · {{ timeframe.toUpperCase() }}</span>
             <template v-if="hudBar">
               <span class="text-zinc-400">O <b class="text-zinc-200">{{ formatChartPrice(hudBar.o) }}</b></span>
@@ -384,7 +392,7 @@
               <span class="text-zinc-400">L <b class="text-rose-300">{{ formatChartPrice(hudBar.l) }}</b></span>
               <span class="text-zinc-400">C <b :class="hudBar.c >= hudBar.o ? 'text-emerald-400' : 'text-rose-400'">{{ formatChartPrice(hudBar.c) }}</b></span>
             </template>
-            <span v-if="orderflowBundle" class="text-zinc-500 hidden sm:inline">
+            <span v-if="orderflowBundle" class="text-zinc-500 hidden 2xl:inline">
               Whale &ge; <b class="text-sky-300">${{ formatCompactUsd(orderflowBundle.whale_threshold_usd) }}</b>
             </span>
           </div>
@@ -463,6 +471,34 @@
             <div class="text-zinc-300">{{ hoverInfo.detail }}</div>
           </div>
 
+          <!-- TradingView-Style Floating Zoom (- / +) & Reset View Controls -->
+          <div class="absolute bottom-7 left-1/2 -translate-x-1/2 z-20 inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-[#0D1119]/85 backdrop-blur-md border border-white/[0.1] shadow-lg">
+            <button
+              @click.stop="zoomChart(1.25)"
+              title="Zoom Out (-)"
+              class="w-7 h-6 rounded-md hover:bg-white/[0.1] text-zinc-300 hover:text-white font-mono text-sm font-bold flex items-center justify-center transition-colors"
+            >
+              −
+            </button>
+            <button
+              @click.stop="zoomChart(0.78)"
+              title="Zoom In (+)"
+              class="w-7 h-6 rounded-md hover:bg-white/[0.1] text-zinc-300 hover:text-white font-mono text-sm font-bold flex items-center justify-center transition-colors"
+            >
+              +
+            </button>
+            <div class="w-px h-3.5 bg-white/[0.1] mx-0.5"></div>
+            <button
+              @click.stop="resetView"
+              title="Reset Chart View"
+              class="w-7 h-6 rounded-md hover:bg-white/[0.1] text-zinc-300 hover:text-white flex items-center justify-center transition-colors"
+            >
+              <svg class="w-3.5 h-3.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6">
+                <path d="M2.5 8a5.5 5.5 0 1 0 1.4-3.7L2.5 5.5M2.5 2.5v3h3" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </button>
+          </div>
+
           <!-- Loading Overlay -->
           <div v-if="loadingCandles && candles.length === 0" class="absolute inset-0 flex items-center justify-center bg-[#0B0E14]/85 text-xs text-zinc-400 font-mono">
             Loading live {{ symbol }} candles from Phoenix CLOB...
@@ -494,6 +530,7 @@ import {
   createLiveMboOrderbookStream,
   createPhoenixCandleStream,
   fetchPhoenixCandles,
+  getCachedPhoenixCandles,
 } from '../core/phoenix/PhoenixNativeService.js'
 import {
   DRAWING_COLORS,
@@ -530,9 +567,10 @@ const props = defineProps({
   domLimitPrice: { type: Number, default: null },
   orderPlan: { type: Object, default: null },
   openPositions: { type: Array, default: () => [] },
+  openOrders: { type: Array, default: () => [] },
 })
 
-const emit = defineEmits(['change-symbol', 'drag-order-level', 'apply-rr-box', 'dom-price-click'])
+const emit = defineEmits(['change-symbol', 'drag-order-level', 'apply-rr-box', 'dom-price-click', 'close-position', 'cancel-order', 'edit-order-level'])
 
 const chartRoot = ref(null)
 const plotWrap = ref(null)
@@ -551,11 +589,15 @@ const candles = ref([])
 const loadingCandles = ref(false)
 const wasmReady = ref(false)
 
-const showDom = ref(false)
+const showDom = ref(true)
+const showDraftPreview = ref(true)
 const showHvnWalls = ref(false)
 const showHeavyAbsorption = ref(false)
 const showIndMenu = ref(false)
 const isFullscreen = ref(false)
+const draggingLiveOrder = ref(null)
+const hoverCursor = ref('')
+let lastLayer2Hitboxes = []
 
 const mboState = ref({
   symbol: 'SOL',
@@ -791,21 +833,13 @@ function fallbackL2ToMboRows(levels, isBid) {
   })
 }
 
-const mboDomAsks = computed(() => {
-  const rows = orderflowBundle.value?.mbo_asks
-  if (Array.isArray(rows) && rows.length > 0) {
-    return rows.slice(0, 250)
-  }
-  return fallbackL2ToMboRows(props.asks, false)
-})
+const mboDomAsks = computed(() =>
+  Array.isArray(props.asks) && props.asks.length > 0 ? fallbackL2ToMboRows(props.asks, false) : [],
+)
 
-const mboDomBids = computed(() => {
-  const rows = orderflowBundle.value?.mbo_bids
-  if (Array.isArray(rows) && rows.length > 0) {
-    return rows.slice(0, 250)
-  }
-  return fallbackL2ToMboRows(props.bids, true)
-})
+const mboDomBids = computed(() =>
+  Array.isArray(props.bids) && props.bids.length > 0 ? fallbackL2ToMboRows(props.bids, true) : [],
+)
 
 const currentMapper = computed(() =>
   createViewMapper({
@@ -822,7 +856,8 @@ const currentMapper = computed(() =>
 
 const canvasCursor = computed(() => {
   if (dragState.value?.kind === 'pan') return 'grabbing'
-  if (dragState.value?.kind === 'yscale' || dragState.value?.kind === 'orderline') return 'ns-resize'
+  if (dragState.value?.kind === 'yscale' || dragState.value?.kind === 'orderline' || dragState.value?.kind === 'liveOrderLine') return 'ns-resize'
+  if (hoverCursor.value) return hoverCursor.value
   const ch = crosshair.value
   const m = currentMapper.value
   if (showDom.value && m.domLayout && ch && ch.y >= m.plotTop && ch.y <= m.plotBottom) {
@@ -982,7 +1017,7 @@ function renderAllLayers() {
     absorptions: orderflowBundle.value?.absorptions || [],
   })
 
-  drawLayer2(c2, m, {
+  lastLayer2Hitboxes = drawLayer2(c2, m, {
     candles: candles.value,
     timeframe: timeframe.value,
     liveMid: props.liveMid,
@@ -990,13 +1025,16 @@ function renderAllLayers() {
     equityUsd: props.equityUsd,
     domLimitPrice: props.domLimitPrice,
     openPositions: props.openPositions,
+    openOrders: props.openOrders,
+    showDraftPreview: showDraftPreview.value,
+    draggingLiveOrder: draggingLiveOrder.value,
     drawings: drawings.value,
     draftDrawing: draftDrawing.value,
     selectedDrawingId: selectedDrawingId.value,
     hideDrawings: hideDrawings.value,
     crosshair: crosshair.value,
     magnetPoint: magnetPoint.value,
-  })
+  }) || []
 
   for (const pane of activeSubPanes.value) {
     const el = subCanvasMap.get(pane.id)
@@ -1049,18 +1087,48 @@ function getSnappedPoint(x, y) {
   return { ts, price: snapped, candleIdx }
 }
 
+function hitRect(rect, x, y) {
+  return Boolean(rect && x >= rect.x && x <= rect.x + rect.w && y >= rect.y && y <= rect.y + rect.h)
+}
+
 function detectOrderLineHit(x, y) {
-  if (!props.orderPlan?.valid) return null
+  if (!showDraftPreview.value || !props.orderPlan?.valid) return null
   const m = currentMapper.value
   if (x > m.plotRight) return null
   const ySl = m.priceToY(props.orderPlan.sl_px)
-  if (Math.abs(y - ySl) <= 8) return { kind: 'sl' }
+  if (Math.abs(y - ySl) <= 10) return { kind: 'sl' }
   const tps = props.orderPlan.tp_levels || []
   const lastTp = tps[tps.length - 1]
   if (lastTp) {
     const yTp = m.priceToY(lastTp.price_usd)
-    if (Math.abs(y - yTp) <= 8) return { kind: 'tp' }
+    if (Math.abs(y - yTp) <= 10) return { kind: 'tp' }
   }
+  return null
+}
+
+function detectChartOrderInteraction(x, y) {
+  const m = currentMapper.value
+  if (x > m.plotRight) return null
+  for (let i = lastLayer2Hitboxes.length - 1; i >= 0; i -= 1) {
+    const hb = lastLayer2Hitboxes[i]
+    if ((hb.kind === 'close-pos' || hb.kind === 'cancel-order') && hitRect(hb.rect, x, y)) {
+      return hb
+    }
+  }
+  for (let i = lastLayer2Hitboxes.length - 1; i >= 0; i -= 1) {
+    const hb = lastLayer2Hitboxes[i]
+    if (hb.kind === 'drag-live-order' && (hitRect(hb.rect, x, y) || Math.abs(y - hb.lineY) <= 8)) {
+      return hb
+    }
+  }
+  for (let i = lastLayer2Hitboxes.length - 1; i >= 0; i -= 1) {
+    const hb = lastLayer2Hitboxes[i]
+    if (hb.kind === 'drag-draft-line' && hitRect(hb.rect, x, y)) {
+      return hb
+    }
+  }
+  const lineHit = detectOrderLineHit(x, y)
+  if (lineHit) return { kind: 'drag-draft-line', lineKind: lineHit.kind }
   return null
 }
 
@@ -1091,10 +1159,29 @@ function onMouseDown(ev) {
     return
   }
 
-  const orderHit = detectOrderLineHit(x, y)
-  if (orderHit && activeTool.value === 'cursor') {
-    dragState.value = { kind: 'orderline', lineKind: orderHit.kind }
-    return
+  if (activeTool.value === 'cursor') {
+    const chartHit = detectChartOrderInteraction(x, y)
+    if (chartHit) {
+      if (chartHit.kind === 'close-pos') {
+        emit('close-position', chartHit.payload)
+        return
+      }
+      if (chartHit.kind === 'cancel-order') {
+        emit('cancel-order', chartHit.payload)
+        return
+      }
+      if (chartHit.kind === 'drag-live-order') {
+        const startPx = Number(chartHit.payload?.priceUsd) || 0
+        dragState.value = { kind: 'liveOrderLine', order: chartHit.payload, startPrice: startPx }
+        draggingLiveOrder.value = { order: chartHit.payload, priceUsd: startPx }
+        scheduleDraw()
+        return
+      }
+      if (chartHit.kind === 'drag-draft-line') {
+        dragState.value = { kind: 'orderline', lineKind: chartHit.lineKind }
+        return
+      }
+    }
   }
 
   if (activeTool.value === 'eraser' && !drawingsLocked.value) {
@@ -1225,11 +1312,14 @@ function onMouseMove(ev) {
   crosshair.value = { x, y, price: m.yToPrice(y), candleIdx }
 
   if (!dragState.value) {
+    const h = activeTool.value === 'cursor' ? detectChartOrderInteraction(x, y) : null
+    hoverCursor.value = h ? (h.kind === 'close-pos' || h.kind === 'cancel-order' ? 'pointer' : 'ns-resize') : ''
     updateHoverTooltip(x, y, m)
     if (activeTool.value !== 'cursor') getSnappedPoint(x, y)
     scheduleDraw()
     return
   }
+  hoverCursor.value = ''
 
   if (dragState.value.kind === 'pan') {
     const now = performance.now()
@@ -1250,8 +1340,11 @@ function onMouseMove(ev) {
   } else if (dragState.value.kind === 'yscale') {
     const dy = dragState.value.startY - y
     yScaleFactor.value = Math.max(0.35, Math.min(3.5, dragState.value.startFactor * (1 + dy * 0.004)))
+  } else if (dragState.value.kind === 'liveOrderLine') {
+    const nextPx = snapTickPrice(Math.max(1e-6, m.yToPrice(y)))
+    draggingLiveOrder.value = { order: dragState.value.order, priceUsd: nextPx }
   } else if (dragState.value.kind === 'orderline') {
-    emit('drag-order-level', { kind: dragState.value.lineKind, price: Math.max(1e-6, m.yToPrice(y)) })
+    emit('drag-order-level', { kind: dragState.value.lineKind, price: snapTickPrice(Math.max(1e-6, m.yToPrice(y))) })
   } else if (dragState.value.kind === 'create' && draftDrawing.value) {
     const nextPt = getSnappedPoint(x, y)
     if (draftDrawing.value.type === 'brush' || draftDrawing.value.type === 'highlighter') {
@@ -1333,6 +1426,12 @@ function onMouseUp() {
     }
     draftDrawing.value = null
     if (!stayInDrawingMode.value) activeTool.value = 'cursor'
+  } else if (dragState.value?.kind === 'liveOrderLine' && draggingLiveOrder.value) {
+    const tick = Math.max(1e-6, Number(props.market?.usd_tick_size) || 0.01)
+    if (Math.abs(draggingLiveOrder.value.priceUsd - dragState.value.startPrice) >= tick * 0.5) {
+      emit('edit-order-level', { order: dragState.value.order, newPriceUsd: draggingLiveOrder.value.priceUsd })
+    }
+    draggingLiveOrder.value = null
   } else if (dragState.value?.kind === 'editDrawing') {
     saveDrawings(props.symbol, drawings.value)
   }
@@ -1340,6 +1439,15 @@ function onMouseUp() {
   magnetPoint.value = null
   scheduleDraw()
   if (wasPan) startPanInertia()
+}
+
+function zoomChart(factor) {
+  const prevCount = viewCount.value
+  const nextCount = Math.max(16, Math.min(260, prevCount * factor))
+  const rightEdge = viewStart.value + prevCount
+  viewCount.value = nextCount
+  viewStart.value = Math.max(-8, rightEdge - nextCount)
+  scheduleDraw()
 }
 
 function onMouseLeave() {
@@ -1445,16 +1553,17 @@ function startMboForSymbol(sym) {
     mboOrders: [],
     liveOnChain: false,
   }
-  if (!showDom.value && !showHeavyAbsorption.value) return
+  // Only open heavy on-chain MBO account subscription when Heavy Absorption is active (DOM uses instant L2 stream)
+  if (!showHeavyAbsorption.value) return
   stopMboStream = createLiveMboOrderbookStream(sym, (upd) => {
     mboState.value = upd
   })
 }
 
-watch([showDom, showHeavyAbsorption], ([dom, abs]) => {
-  if ((dom || abs) && !stopMboStream) {
+watch(showHeavyAbsorption, (abs) => {
+  if (abs && !stopMboStream) {
     startMboForSymbol(props.symbol)
-  } else if (!dom && !abs && stopMboStream) {
+  } else if (!abs && stopMboStream) {
     stopMboStream()
     stopMboStream = null
   }
@@ -1470,15 +1579,32 @@ async function loadCandlesAndStream() {
   }
   const reqSym = props.symbol
   const reqTf = timeframe.value
-  loadingCandles.value = true
+  const cached = getCachedPhoenixCandles(reqSym, reqTf)
+  if (cached && cached.length > 0) {
+    candles.value = cached
+    loadingCandles.value = false
+    nextTick(() => {
+      measurePlot()
+      resetView()
+      scheduleDraw()
+    })
+  } else {
+    loadingCandles.value = true
+  }
   try {
     const bars = await fetchPhoenixCandles(reqSym, reqTf, 300)
     if (isChartUnmounted || seq !== candleLoadSeq) return
-    candles.value = bars
-    resetView()
+    if (bars.length > 0 || !candles.value.length) {
+      candles.value = bars
+      nextTick(() => {
+        measurePlot()
+        resetView()
+        scheduleDraw()
+      })
+    }
   } catch {
     if (isChartUnmounted || seq !== candleLoadSeq) return
-    candles.value = []
+    if (!candles.value.length) candles.value = []
   } finally {
     if (seq === candleLoadSeq) loadingCandles.value = false
   }
@@ -1588,10 +1714,11 @@ watch(timeframe, () => {
 })
 
 watch(
-  [showDom, showHvnWalls, showHeavyAbsorption, indicatorBundle, orderflowBundle, () => props.orderPlan, () => props.openPositions, () => props.equityUsd, () => props.domLimitPrice],
+  [showDom, showDraftPreview, showHvnWalls, showHeavyAbsorption, draggingLiveOrder, indicatorBundle, orderflowBundle, mboDomAsks, mboDomBids, () => props.orderPlan, () => props.openPositions, () => props.openOrders, () => props.equityUsd, () => props.domLimitPrice],
   () => {
     scheduleDraw()
   },
+  { deep: true },
 )
 
 let isChartUnmounted = false

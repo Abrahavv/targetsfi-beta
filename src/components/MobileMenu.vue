@@ -17,7 +17,7 @@
     <div class="flex-1 space-y-5">
       <div v-for="group in menuGroups" :key="group.id" class="space-y-2">
         <div class="text-[9.5px] font-black uppercase tracking-[0.14em] text-white/35 px-1">
-          {{ t(group.titleKey) }}
+          {{ group.title }}
         </div>
         <div class="grid grid-cols-2 gap-2.5">
           <component 
@@ -35,9 +35,9 @@
             ]"
           >
             <div class="w-8 h-8 rounded-xl bg-white/5 flex items-center justify-center border border-white/5">
-              <img :src="item.icon" alt="" class="w-4 h-4 object-contain" :class="isItemActive(item) ? 'brightness-125' : 'opacity-40 grayscale'">
+              <NavIcon :name="item.key" :class="isItemActive(item) ? 'text-blue-400' : 'text-zinc-400'" />
             </div>
-            <span class="text-[10.5px] font-bold text-left leading-tight tracking-tight">{{ t(item.labelKey) }}</span>
+            <span class="text-[10.5px] font-bold text-left leading-tight tracking-tight">{{ item.label }}</span>
           </component>
         </div>
       </div>
@@ -47,7 +47,7 @@
     <div class="mt-8 pt-5 border-t border-white/5 flex flex-col items-center gap-5">
       <!-- Socials Row -->
       <div class="flex items-center gap-5">
-        <a v-for="social in socialLinks" :key="social.url" :href="social.url" target="_blank" 
+        <a v-for="social in socialLinks" :key="social.url" :href="social.url" target="_blank" rel="noopener noreferrer" 
            class="w-9 h-9 flex items-center justify-center bg-white/[0.03] backdrop-blur-md border border-white/10 rounded-xl hover:bg-white/[0.08] transition-all active:scale-95 group">
           <img :src="social.icon" class="w-3.5 h-3.5 object-contain opacity-60 group-hover:opacity-100 transition-opacity" style="filter: brightness(0) invert(1);">
         </a>
@@ -59,9 +59,8 @@
 </template>
 
 <script setup>
-import { useI18n } from '../i18n.js'
+import NavIcon from './NavIcon.vue'
 
-const { t } = useI18n()
 const emit = defineEmits(['navigate', 'close'])
 
 const props = defineProps({
@@ -71,22 +70,22 @@ const props = defineProps({
 const menuGroups = [
   {
     id: 'phoenix',
-    titleKey: 'sidebar.catPhoenix',
+    title: 'Trading',
     items: [
-      { key: 'home',        labelKey: 'sidebar.home',             icon: '/logos/home-icon.svg' },
-      { key: 'targetsperp', labelKey: 'sidebar.targetsPerp',      icon: '/logos/targetsfi-blanco.png' },
-      { key: 'marketdelta', labelKey: 'sidebar.marketDelta',      icon: '/logos/targetsfi-blanco.png', matchKeys: ['marketdelta', 'targetbox'] },
-      { key: 'heatmap',     labelKey: 'sidebar.liquidityHeatmap', icon: '/logos/crypto-icon-dark.png' },
-      { key: 'journaling',  labelKey: 'sidebar.journaling',       icon: '/logos/docs-icon.svg' },
+      { key: 'home',        label: 'Home' },
+      { key: 'targetsperp', label: 'Perp Terminal' },
+      { key: 'marketdelta', label: 'Delta Neutral',    matchKeys: ['marketdelta', 'targetbox'] },
+      { key: 'heatmap',     label: 'Liquidity Map' },
+      { key: 'journaling',  label: 'On-Chain Journal' },
     ],
   },
   {
     id: 'tools',
-    titleKey: 'sidebar.catTools',
+    title: 'Analytics & Tools',
     items: [
-      { key: 'stonks',  labelKey: 'sidebar.stonks',       icon: '/logos/oraculo-icon-dark.png' },
-      { key: 'targets', labelKey: 'sidebar.misTargets',   icon: '/logos/sniper-icon-dark.png' },
-      { key: 'dex',     labelKey: 'sidebar.riskTerminal', icon: '/logos/calculadorariesgo.svg', matchKeys: ['dex', 'crypto_risk', 'forex', 'cme', 'ev', 'streak', 'interes'] },
+      { key: 'stonks',  label: 'Target Stonks' },
+      { key: 'targets', label: 'Portfolio' },
+      { key: 'dex',     label: 'Calculators', matchKeys: ['dex', 'crypto_risk', 'forex', 'cme', 'ev', 'streak', 'interes'] },
     ],
   },
 ]

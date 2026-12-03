@@ -41,11 +41,11 @@
           >
             <div class="flex items-center gap-3 min-w-0">
               <div class="w-8 h-8 rounded-lg bg-white/5 border border-white/5 flex items-center justify-center shrink-0">
-                <img :src="tool.icon" alt="" class="w-4 h-4 object-contain">
+                <NavIcon :name="tool.iconKey" class="text-zinc-300" />
               </div>
               <div class="min-w-0">
                 <div class="flex items-center gap-2">
-                  <span class="font-bold text-xs text-white truncate">{{ t(tool.labelKey) }}</span>
+                  <span class="font-bold text-xs text-white truncate">{{ tool.label }}</span>
                 </div>
                 <span class="text-[10px] text-white/40 block truncate">{{ tool.audience }}</span>
               </div>
@@ -56,8 +56,8 @@
 
         <!-- Footer -->
         <div class="p-2.5 px-4 border-t border-white/5 bg-black/40 flex items-center justify-between text-[10px] text-white/30">
-          <span>Navega con <kbd class="px-1 bg-white/5 rounded border border-white/10">↑</kbd> <kbd class="px-1 bg-white/5 rounded border border-white/10">↓</kbd></span>
-          <span>Presiona <kbd class="px-1 bg-white/5 rounded border border-white/10">Enter</kbd> para abrir</span>
+          <span>Navigate with <kbd class="px-1 bg-white/5 rounded border border-white/10">↑</kbd> <kbd class="px-1 bg-white/5 rounded border border-white/10">↓</kbd></span>
+          <span>Press <kbd class="px-1 bg-white/5 rounded border border-white/10">Enter</kbd> to open</span>
         </div>
       </div>
     </div>
@@ -66,9 +66,8 @@
 
 <script setup>
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
-import { useI18n } from '../i18n.js'
+import NavIcon from './NavIcon.vue'
 
-const { t } = useI18n()
 const emit = defineEmits(['navigate', 'close'])
 
 const props = defineProps({
@@ -80,25 +79,25 @@ const selectedIndex = ref(0)
 const inputRef = ref(null)
 
 const allTools = [
-  { key: 'home', labelKey: 'sidebar.home', audience: 'General', icon: '/logos/home-icon.svg' },
-  { key: 'targetsperp', labelKey: 'sidebar.targetsPerp', audience: 'Phoenix Perps (/perp)', icon: '/logos/targetsfi-blanco.png' },
-  { key: 'marketdelta', labelKey: 'sidebar.marketDelta', audience: 'Pairs Stat-Arb (/delta)', icon: '/logos/targetsfi-blanco.png' },
-  { key: 'stonks', labelKey: 'sidebar.stonks', audience: 'Target Stonks · Spot Solana', icon: '/logos/oraculo-icon-dark.png' },
-  { key: 'heatmap', labelKey: 'sidebar.liquidityHeatmap', audience: 'Liquidity Map', icon: '/logos/crypto-icon-dark.png' },
-  { key: 'journaling', labelKey: 'sidebar.journaling', audience: 'Verified Journal', icon: '/logos/docs-icon.svg' },
-  { key: 'dex', labelKey: 'sidebar.dexPerp', audience: 'Risk Calculators', icon: '/logos/calculadoracrypto.svg' },
-  { key: 'ev', labelKey: 'sidebar.valorEsperado', audience: 'Trade & Risk', icon: '/logos/expect-value-dark.png' },
-  { key: 'interes', labelKey: 'sidebar.interesCompuesto', audience: 'Trade & Risk', icon: '/logos/compound-interest-icon-dark.png' },
-  { key: 'targets', labelKey: 'sidebar.misTargets', audience: 'Portfolio Targets', icon: '/logos/sniper-icon-dark.png' },
-  { key: 'forex', labelKey: 'sidebar.lotajeForex', audience: 'TradFi', icon: '/logos/forex-icon-dark.png' },
-  { key: 'cme', labelKey: 'sidebar.futurosCme', audience: 'TradFi', icon: '/logos/futurosCME.svg' },
+  { key: 'home',        label: 'Home',              audience: 'Trading',           iconKey: 'home' },
+  { key: 'targetsperp', label: 'Perp Terminal',     audience: 'Phoenix Perps (/perp)', iconKey: 'targetsperp' },
+  { key: 'marketdelta', label: 'Delta Neutral',     audience: 'Pairs Stat-Arb (/delta)', iconKey: 'marketdelta' },
+  { key: 'heatmap',     label: 'Liquidity Map',     audience: 'Orderflow & Depth', iconKey: 'heatmap' },
+  { key: 'journaling',  label: 'On-Chain Journal',  audience: 'Phoenix & CSV Analytics', iconKey: 'journaling' },
+  { key: 'stonks',      label: 'Target Stonks',     audience: 'Spot Solana',       iconKey: 'stonks' },
+  { key: 'targets',     label: 'Portfolio',         audience: 'Portfolio Targets', iconKey: 'targets' },
+  { key: 'dex',         label: 'Crypto Perp',       audience: 'Calculators',       iconKey: 'dex' },
+  { key: 'ev',          label: 'Expected Value',    audience: 'Calculators',       iconKey: 'dex' },
+  { key: 'interes',     label: 'Compound Interest', audience: 'Calculators',       iconKey: 'dex' },
+  { key: 'forex',       label: 'Forex / FX',        audience: 'Calculators',       iconKey: 'dex' },
+  { key: 'cme',         label: 'CME / RWA',         audience: 'Calculators',       iconKey: 'dex' },
 ]
 
 const filteredTools = computed(() => {
   const q = query.value.toLowerCase().trim()
   if (!q) return allTools
   return allTools.filter(tool => {
-    const label = t(tool.labelKey).toLowerCase()
+    const label = tool.label.toLowerCase()
     const aud = tool.audience.toLowerCase()
     const k = tool.key.toLowerCase()
     return label.includes(q) || aud.includes(q) || k.includes(q)

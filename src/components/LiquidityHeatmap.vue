@@ -181,7 +181,7 @@
         <header class="flex flex-wrap justify-between items-center gap-3 mb-3">
           <div>
             <h3 class="text-sm font-bold text-white">Liquidation Map · {{ sym }}</h3>
-            <p class="text-[11px] text-zinc-400">Estimated leverage model (Binance + Hyperliquid)</p>
+            <p class="text-[11px] text-zinc-400">Estimated leverage model (Binance + Hyperliquid + Phoenix)</p>
           </div>
           <div class="flex items-center gap-4 text-[11px] font-mono text-zinc-400">
             <div class="flex items-center gap-1.5">
@@ -247,6 +247,10 @@ import CoinIcon from './CoinIcon.vue'
 import { useI18n } from '../i18n'
 import { useTraderStore } from '../stores/trader'
 import { rustApi } from '../core/rust/targetsfiBridge.js'
+import { createPhoenixClient } from '@ellipsis-labs/rise'
+import { fetchPhoenixCandles } from '../core/phoenix/PhoenixNativeService.js'
+
+const phoenixHeatmapClient = createPhoenixClient({ auth: false })
 
 /* =============================================================================
  * SOLID CONTRACTS (ISP + DIP) — cada interfaz expone solo lo necesario
@@ -509,6 +513,51 @@ class HyperliquidSource implements IMarketDataSource {
   openStream(sym:string, tf:TfCfg, h:StreamHandlers){
     // Simplificación: HL usa websockets complejos, para el MVP de promedio usamos polling de book
     // y el stream de Binance para los eventos de precio real-time (el promedio se aplica en fetchBook/fetchCandles)
+    return { close:()=>{} }
+  }
+}
+
+class PhoenixSource implements IMarketDataSource {
+  async fetchCandles(sym:string, tf:TfCfg, _sig:AbortSignal){
+    try {
+      const bars = await Promise.race([
+        fetchPhoenixCandles(sym, tf.binanceInterval, tf.histLimit),
+        new Promise<any[]>((_, rej) => setTimeout(() => rej(new Error('phx candles timeout')), 3500)),
+      ])
+      if (!Array.isArray(bars) || !bars.length) return []
+      return bars.map((k:any):Candle => ({
+        t: Number(k.t),
+        o: Number(k.o),
+        h: Number(k.h),
+        l: Number(k.l),
+        c: Number(k.c),
+        v: Number(k.vq || (Number(k.v) * Number(k.c)) || 0),
+      }))
+    } catch { return [] }
+  }
+  async fetchBook(sym:string, _sig:AbortSignal){
+    try {
+      const ob:any = await Promise.race([
+        phoenixHeatmapClient.api.orderbook().getOrderbook(sym),
+        new Promise((_, rej) => setTimeout(() => rej(new Error('phx book timeout')), 3500)),
+      ])
+      if (!ob) return []
+      const out:BookLvl[] = []
+      const now = Date.now()
+      const parseSide = (rows:any[], side:'bid'|'ask') => {
+        if (!Array.isArray(rows)) return
+        for (const r of rows) {
+          const p = Number(r?.price ?? r?.[0] ?? 0)
+          const q = Number(r?.size ?? r?.qty ?? r?.[1] ?? 0)
+          if (p > 0 && q > 0) out.push({ p, usd: p * q, side, t: now })
+        }
+      }
+      parseSide(ob.bids, 'bid')
+      parseSide(ob.asks, 'ask')
+      return out
+    } catch { return [] }
+  }
+  openStream(_sym:string, _tf:TfCfg, _h:StreamHandlers){
     return { close:()=>{} }
   }
 }
@@ -1335,7 +1384,7 @@ const hotZone = ref('—')
 
 const hov = reactive({ on:false, x:0, y:0, price:'', dist:'', distCls:'', liq:'', color:'#fff' })
 const liqHov = reactive({ on:false, x:0, y:0, price:'', dist:'', distCls:'', liq:'', isLong:true })
-const statusLabel = computed(() => wsOn.value ? 'LIVE BINANCE+HYPERLIQUID' : 'CONNECTING…')
+const statusLabel = computed(() => wsOn.value ? 'LIVE BINANCE+HYPERLIQUID+PHOENIX' : 'CONNECTING…')
 const canvasW = ref(0)
 const liqRangePct = computed(() => (canvasW.value > 0 && canvasW.value < 600 ? 0.08 : 0.12))
 const liqMapPriceX = ref(50)
@@ -1463,7 +1512,7 @@ async function boot(){
   heatR.emaMax = 1
   liqMapR.reset()
 
-  const source = new MultiSource([new BinanceSource(), new HyperliquidSource()])
+  const source = new MultiSource([new BinanceSource(), new HyperliquidSource(), new PhoenixSource()])
   const newEng = new Engine(sym.value, TF_CFG[tf.value], source)
   pendingEng = newEng
   await newEng.boot()

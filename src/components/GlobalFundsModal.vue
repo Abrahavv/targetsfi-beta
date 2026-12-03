@@ -35,7 +35,16 @@
         <!-- Balances Summary -->
         <div class="grid grid-cols-2 gap-2.5 text-xs font-mono tabular-nums">
           <div class="p-2.5 rounded-xl bg-[#090B0F] border border-white/[0.07]">
-            <span class="text-[10px] text-zinc-500 font-sans block">Wallet USDC (Mainnet)</span>
+            <div class="flex items-center justify-between gap-1">
+              <span class="text-[10px] text-zinc-500 font-sans">Wallet USDC (Mainnet)</span>
+              <button
+                @click="protocolStore.refreshPhoenixFunds()"
+                :disabled="busy"
+                class="text-[10px] font-sans text-emerald-400 hover:text-emerald-300 disabled:opacity-40"
+              >
+                Refresh
+              </button>
+            </div>
             <span class="text-sm font-bold text-white">${{ protocolStore.walletUsdcBalance.toFixed(2) }}</span>
           </div>
           <div class="p-2.5 rounded-xl bg-[#090B0F] border border-white/[0.07]">
@@ -88,6 +97,28 @@
         </p>
 
         <!-- Insufficient Balance Guard -->
+        <div
+          v-if="isBuilderWallet && builderStateChecked && !builderStateInitialized"
+          class="p-2.5 rounded-xl border bg-indigo-500/10 border-indigo-400/35 text-[11px] text-indigo-200 space-y-2"
+        >
+          <div class="font-bold">Phoenix Flight Builder PDA Not Initialized</div>
+          <div class="text-indigo-200/80">One-time on-chain registration to collect 2 bps router fees for {{ PHOENIX_BUILDER_AUTHORITY.slice(0, 6) }}…</div>
+          <button
+            @click="registerFlightBuilder"
+            :disabled="busy"
+            class="w-full h-8 rounded-lg bg-indigo-400 hover:bg-indigo-300 text-[#090B0F] font-bold text-[11px] disabled:opacity-45"
+          >
+            {{ busy ? 'Registering...' : 'Activate Router Flight Fee Collector (2 bps, One-Time)' }}
+          </button>
+        </div>
+
+        <div
+          v-if="!isBuilderWallet && protocolStore.fundsModalTab === 'deposit' && virginReferralEligible"
+          class="p-2.5 rounded-xl border bg-emerald-500/10 border-emerald-500/30 text-[11px] text-emerald-200"
+        >
+          New to Phoenix · Auto-onboarding with TargetsFi referral ({{ PHOENIX_DEFAULT_REFERRAL_CODE }})
+        </div>
+
         <div
           v-if="insufficientFundsWarning"
           class="p-2.5 rounded-xl border bg-amber-500/10 border-amber-500/30 text-[11px] text-amber-300"
@@ -142,8 +173,14 @@ import { useProtocolStore } from '../stores/protocol.js'
 import { signAndSendMainnetTransaction } from '../core/domain/SolanaWalletService.js'
 import {
   MAINNET_RPC_URL,
+  PHOENIX_BUILDER_AUTHORITY,
+  PHOENIX_DEFAULT_REFERRAL_CODE,
+  activateVirginUserReferral,
   buildPhoenixDepositTx,
   buildPhoenixWithdrawTx,
+  buildRegisterFlightBuilderTx,
+  checkFlightBuilderStateOnChain,
+  checkVirginReferralStatus,
   simulatePhoenixTx,
 } from '../core/phoenix/PhoenixNativeService.js'
 
@@ -153,6 +190,11 @@ const mainnetConn = new Connection(MAINNET_RPC_URL, 'confirmed')
 const amountUsdc = ref(100)
 const busy = ref(false)
 const txStatus = ref(null)
+const builderStateChecked = ref(false)
+const builderStateInitialized = ref(true)
+const virginReferralEligible = ref(false)
+
+const isBuilderWallet = computed(() => protocolStore.walletAddress === PHOENIX_BUILDER_AUTHORITY)
 
 const maxAvailable = computed(() =>
   protocolStore.fundsModalTab === 'deposit'
@@ -176,11 +218,23 @@ const insufficientFundsWarning = computed(() => {
 })
 
 watch(
-  () => [protocolStore.fundsModalOpen, protocolStore.fundsModalTab],
+  () => [protocolStore.fundsModalOpen, protocolStore.fundsModalTab, protocolStore.walletAddress],
   async ([open, tab]) => {
     if (!open) return
     txStatus.value = null
+    builderStateChecked.value = false
+    virginReferralEligible.value = false
     await protocolStore.refreshPhoenixFunds()
+    if (protocolStore.walletAddress) {
+      if (isBuilderWallet.value) {
+        const bState = await checkFlightBuilderStateOnChain(MAINNET_RPC_URL).catch(() => ({ initialized: false }))
+        builderStateInitialized.value = Boolean(bState.initialized)
+        builderStateChecked.value = true
+      } else if (tab === 'deposit') {
+        const refSt = await checkVirginReferralStatus(protocolStore.walletAddress, MAINNET_RPC_URL).catch(() => ({ eligibleForReferral: false }))
+        virginReferralEligible.value = Boolean(refSt.eligibleForReferral)
+      }
+    }
     if (tab === 'withdraw') {
       amountUsdc.value = Number(protocolStore.phoenixFreeCollateralUsd || 0)
     } else {
@@ -198,21 +252,88 @@ function setPct(frac) {
   amountUsdc.value = Math.max(0, Number((maxAvailable.value * frac).toFixed(2)))
 }
 
+async function registerFlightBuilder() {
+  txStatus.value = null
+  if (!(await protocolStore.ensureWalletSigner())) {
+    protocolStore.openWalletModal()
+    return
+  }
+  busy.value = true
+  try {
+    const built = await buildRegisterFlightBuilderTx({
+      authority: protocolStore.walletAddress,
+      rpcUrl: MAINNET_RPC_URL,
+    })
+    const activeRpc = built.activeRpcUrl || MAINNET_RPC_URL
+    const sim = await simulatePhoenixTx(built.transaction, activeRpc)
+    if (!sim.ok) throw new Error(sim.reason || 'Flight Builder registration simulation failed')
+    const sendConn = activeRpc === MAINNET_RPC_URL ? mainnetConn : new Connection(activeRpc, 'confirmed')
+    const sig = await signAndSendMainnetTransaction(
+      built.transaction,
+      sendConn,
+      protocolStore.walletProvider || 'auto',
+      {
+        ...built,
+        securityPolicy: {
+          expectedFeePayer: protocolStore.walletAddress,
+          phoenixProgramId: built.phoenixProgramId,
+          flightProgramId: built.flightProgramId,
+          allowSplToken: false,
+        },
+      },
+    )
+    await checkFlightBuilderStateOnChain(activeRpc, true)
+    builderStateInitialized.value = true
+    txStatus.value = {
+      kind: 'ok',
+      text: `Flight Builder PDA activated (${sig.slice(0, 8)}…)`,
+      url: `https://solscan.io/tx/${sig}`,
+    }
+  } catch (err) {
+    txStatus.value = {
+      kind: 'error',
+      text: err?.message || 'Error registering Flight Builder PDA',
+    }
+  } finally {
+    busy.value = false
+  }
+}
+
 async function submitFundsTx() {
   txStatus.value = null
-  if (!protocolStore.walletAddress) {
+  if (!(await protocolStore.ensureWalletSigner())) {
     protocolStore.openWalletModal()
     return
   }
   busy.value = true
   try {
     const isDeposit = protocolStore.fundsModalTab === 'deposit'
+    let registeredByReferral = false
+    if (isDeposit && virginReferralEligible.value && !isBuilderWallet.value) {
+      try {
+        await activateVirginUserReferral({
+          walletAddress: protocolStore.walletAddress,
+          referralCode: PHOENIX_DEFAULT_REFERRAL_CODE,
+          providerId: protocolStore.walletProvider || 'auto',
+          rpcUrl: MAINNET_RPC_URL,
+        })
+        virginReferralEligible.value = false
+        registeredByReferral = true
+      } catch (refErr) {
+        if (/already|whitelisted/i.test(String(refErr?.message || ''))) {
+          virginReferralEligible.value = false
+        } else {
+          throw refErr
+        }
+      }
+    }
+
     const built = isDeposit
       ? await buildPhoenixDepositTx({
           authority: protocolStore.walletAddress,
           usdcAmount: amountUsdc.value,
           subaccountIndex: 0,
-          needsOnboarding: !protocolStore.phoenixTraderState?.initialized,
+          needsOnboarding: registeredByReferral ? false : !protocolStore.phoenixTraderState?.initialized,
           rpcUrl: MAINNET_RPC_URL,
         })
       : await buildPhoenixWithdrawTx({
@@ -222,16 +343,26 @@ async function submitFundsTx() {
           rpcUrl: MAINNET_RPC_URL,
         })
 
-    const sim = await simulatePhoenixTx(built.transaction, MAINNET_RPC_URL)
+    const activeRpc = built.activeRpcUrl || MAINNET_RPC_URL
+    const sim = await simulatePhoenixTx(built.transaction, activeRpc)
     if (!sim.ok) {
       throw new Error(sim.reason || 'Pre-flight simulation failed')
     }
 
+    const sendConn = activeRpc === MAINNET_RPC_URL ? mainnetConn : new Connection(activeRpc, 'confirmed')
     const sig = await signAndSendMainnetTransaction(
       built.transaction,
-      mainnetConn,
+      sendConn,
       protocolStore.walletProvider || 'auto',
-      built,
+      {
+        ...built,
+        securityPolicy: {
+          expectedFeePayer: protocolStore.walletAddress,
+          phoenixProgramId: built.phoenixProgramId,
+          flightProgramId: built.flightProgramId,
+          allowSplToken: true,
+        },
+      },
     )
     txStatus.value = {
       kind: 'ok',

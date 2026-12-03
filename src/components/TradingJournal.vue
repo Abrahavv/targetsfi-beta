@@ -667,14 +667,11 @@
 <script setup>
 import { ref, computed, onMounted, nextTick, watch } from 'vue'
 import Chart from 'chart.js/auto'
-import { StorageFactory } from '../core/infrastructure/StorageFactory.js'
 import { fetchPhoenixWalletJournalSync } from '../core/phoenix/PhoenixPairEngine.js'
 import { rustApi } from '../core/rust/targetsfiBridge.js'
 import { useProtocolStore } from '../stores/protocol.js'
 
 const protocolStore = useProtocolStore()
-const storage = StorageFactory.getInstance()
-const STORAGE_KEY = 'trading_journal'
 
 const trades = ref([])
 const showModal = ref(false)
@@ -1000,21 +997,11 @@ const setupTags = [
   'breakout', 'scalp', 'swing', 'news', 'range',
 ]
 
-const LAST_BACKUP_KEY = 'targetsfi_last_backup_time'
-const lastBackupTime = ref(localStorage.getItem(LAST_BACKUP_KEY) ? parseInt(localStorage.getItem(LAST_BACKUP_KEY)) : null)
-const hideBackupBanner = ref(false)
-
-const showBackupReminder = computed(() => {
-  if (hideBackupBanner.value || trades.value.length < 10) return false
-  if (!lastBackupTime.value) return true
-  const sevenDaysMs = 7 * 24 * 60 * 60 * 1000
-  return (Date.now() - lastBackupTime.value) > sevenDaysMs
-})
+const hideBackupBanner = ref(true)
+const showBackupReminder = computed(() => false)
 
 function onExportJournal() {
   exportJournalJSON()
-  lastBackupTime.value = Date.now()
-  localStorage.setItem(LAST_BACKUP_KEY, lastBackupTime.value.toString())
 }
 
 function exportJournalJSON() {
@@ -1090,22 +1077,15 @@ function applyJournalDraft() {
   } catch (e) { /* ignore */ }
 }
 
-onMounted(async () => {
-   const saved = await storage.get(STORAGE_KEY)
-   if (saved) {
-      trades.value = Array.isArray(saved) ? saved : []
-   } else {
-      trades.value = []
-   }
-
+onMounted(() => {
+   trades.value = []
    applyJournalDraft()
 
    nextTick(() => { renderRadar(); renderCharts() })
 })
 
 async function saveToStorage() {
-  const plainTrades = JSON.parse(JSON.stringify(trades.value))
-  await storage.set(STORAGE_KEY, plainTrades)
+  // Stateless in-memory journal: no localStorage/IndexedDB persistence
 }
 
 function clearTrades() {

@@ -22,6 +22,7 @@ import {
 } from '../core/phoenix/PhoenixNativeService.js';
 
 const STORAGE_KEY = 'targetsfi_protocol_wallet';
+const PROVIDER_STORAGE_KEY = 'targetsfi_protocol_wallet_provider';
 
 const FREQUENCY_SECONDS = {
   daily: 86_400,
@@ -51,12 +52,30 @@ function saveWalletPublicOnly(address) {
   }
 }
 
+function loadSavedProvider() {
+  try {
+    return (localStorage.getItem(PROVIDER_STORAGE_KEY) || '').trim();
+  } catch {
+    return '';
+  }
+}
+
+function saveWalletProvider(providerId) {
+  try {
+    if (providerId) localStorage.setItem(PROVIDER_STORAGE_KEY, String(providerId).trim());
+    else localStorage.removeItem(PROVIDER_STORAGE_KEY);
+  } catch {
+    // Ignore storage restriction
+  }
+}
+
 export const useProtocolStore = defineStore('protocol', () => {
   const savedWallet = loadSavedWallet();
+  const savedProvider = loadSavedProvider();
 
   // ── Wallet & Balances State ────────────────────────────────────────────────
   const walletAddress = ref(savedWallet);
-  const walletProvider = ref('');
+  const walletProvider = ref(savedProvider);
   const walletMode = ref(savedWallet ? 'watch-only' : 'disconnected'); // 'disconnected' | 'connected' | 'watch-only'
   const solAmount = ref(0);
   const usdcBalance = ref(0);
@@ -126,12 +145,19 @@ export const useProtocolStore = defineStore('protocol', () => {
       walletProvider.value = conn.providerId;
       walletMode.value = 'connected';
       saveWalletPublicOnly(conn.publicKey);
+      saveWalletProvider(conn.providerId);
       await refreshWalletBalances();
       return true;
     } catch (err) {
       lastError.value = err?.message || 'Unable to connect wallet';
       return false;
     }
+  }
+
+  async function ensureWalletSigner() {
+    if (walletAddress.value && walletMode.value === 'connected') return true;
+    if (!walletAddress.value) return false;
+    return await connectExtensionWallet(walletProvider.value || 'auto');
   }
 
   async function setWatchWallet(address) {
@@ -168,6 +194,7 @@ export const useProtocolStore = defineStore('protocol', () => {
     walletUsdcBalance.value = 0;
     lastError.value = '';
     saveWalletPublicOnly('');
+    saveWalletProvider('');
   }
 
   async function refreshWalletBalances() {
@@ -365,6 +392,7 @@ export const useProtocolStore = defineStore('protocol', () => {
     closeFundsModal,
     refreshPhoenixFunds,
     connectExtensionWallet,
+    ensureWalletSigner,
     setWatchWallet,
     disconnectWallet,
     refreshWalletBalances,

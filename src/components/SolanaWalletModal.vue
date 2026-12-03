@@ -57,6 +57,15 @@
         </div>
 
         <button
+          v-if="protocolStore.walletMode !== 'connected'"
+          @click="handleReconnect"
+          :disabled="connectingId === 'reconnect'"
+          class="w-full h-10 rounded-xl bg-emerald-400 hover:bg-emerald-300 disabled:opacity-50 text-[#090B0F] text-xs font-bold transition-colors"
+        >
+          {{ connectingId === 'reconnect' ? 'Awaiting wallet approval...' : 'Reconnect Wallet to Sign' }}
+        </button>
+
+        <button
           @click="handleDisconnect"
           class="w-full h-10 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-rose-300 text-xs font-bold transition-colors"
         >
@@ -218,6 +227,22 @@ async function copyAddress() {
     copied.value = true
     setTimeout(() => { copied.value = false }, 1500)
   } catch {}
+}
+
+async function handleReconnect() {
+  errorMsg.value = ''
+  connectingId.value = 'reconnect'
+  try {
+    const ok = await protocolStore.ensureWalletSigner()
+    if (ok) {
+      await protocolStore.refreshPhoenixFunds()
+      protocolStore.closeWalletModal()
+    } else {
+      errorMsg.value = protocolStore.lastError || 'No se pudo reconectar la wallet'
+    }
+  } finally {
+    connectingId.value = ''
+  }
 }
 
 async function handleDisconnect() {

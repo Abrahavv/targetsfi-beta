@@ -38,7 +38,17 @@
           </div>
           <div>
             <span class="text-[10px] text-zinc-500 font-sans block">Net Account Delta</span>
-            <span class="text-zinc-200">{{ accountNetDeltaUsd !== null ? `${accountNetDeltaUsd >= 0 ? '+' : ''}$${Math.round(accountNetDeltaUsd).toLocaleString()}` : '—' }}</span>
+            <div class="flex items-center gap-1.5">
+              <span class="text-zinc-200">{{ accountNetDeltaUsd !== null ? `${accountNetDeltaUsd >= 0 ? '+' : ''}$${Math.round(accountNetDeltaUsd).toLocaleString()}` : '—' }}</span>
+              <button
+                v-if="accountNetDeltaUsd !== null && Math.abs(accountNetDeltaUsd) >= 10 && accountState?.openPositions?.length"
+                @click="rebalanceAccountDelta"
+                :disabled="busy"
+                class="px-1.5 py-0.5 rounded bg-indigo-500/20 hover:bg-indigo-500/35 border border-indigo-400/40 text-[10px] font-sans font-bold text-indigo-200 disabled:opacity-40"
+              >
+                Rebalance ≈ $0
+              </button>
+            </div>
           </div>
           <div>
             <span class="text-[10px] text-zinc-500 font-sans block">Phoenix Equity</span>
@@ -205,9 +215,12 @@
                   <span class="text-sm font-bold text-white">{{ p.vwapImpactBps.toFixed(1) }} bps</span>
                 </div>
                 <div class="p-3 rounded-xl bg-[#090B0F] border border-white/[0.06]">
-                  <span class="text-[11px] font-sans text-zinc-500 block">Net Carry</span>
-                  <span class="text-sm font-bold" :class="p.netCarryAprOnMarginPct >= 0 ? 'text-emerald-400' : 'text-rose-400'">
-                    {{ p.netCarryAprOnMarginPct >= 0 ? '+' : '' }}{{ p.netCarryAprOnMarginPct.toFixed(1) }}%
+                  <span class="text-[11px] font-sans text-zinc-500 block">Net Funding Carry</span>
+                  <span class="text-sm font-bold block" :class="p.netCarryAprOnMarginPct >= 0 ? 'text-emerald-400' : 'text-rose-400'">
+                    {{ p.netCarryAprOnMarginPct >= 0 ? '+' : '' }}{{ p.netCarryAprOnMarginPct.toFixed(1) }}% APR
+                  </span>
+                  <span class="text-[10px] text-zinc-500 block">
+                    {{ p.netFundingHourlyBps >= 0 ? '+' : '' }}{{ p.netFundingHourlyBps.toFixed(3) }} bps/h
                   </span>
                 </div>
               </div>
@@ -221,12 +234,41 @@
               <span class="text-xs font-mono text-emerald-400">+${{ currentDayTargetUsd.toFixed(2) }} Today</span>
             </div>
 
-            <div class="grid grid-cols-2 gap-2 p-1 rounded-xl bg-[#090B0F] border border-white/[0.08]">
-              <button @click="setInverted(false)" class="h-10 rounded-lg text-xs font-bold transition-colors" :class="!isInverted ? 'bg-emerald-400 text-[#090B0F]' : 'text-zinc-400 hover:text-white'">
-                Long {{ basePreset.longSym }} / Short {{ basePreset.shortSym }}
+            <!-- Quant Direction Recommendation Card (Always-On Z-Score + Carry Bias) -->
+            <div
+              v-if="directionRecommendation"
+              class="p-2.5 rounded-xl border text-[11px] flex items-center justify-between gap-2"
+              :class="directionRecommendation.aligned
+                ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200'
+                : 'bg-indigo-500/10 border-indigo-400/35 text-indigo-200'"
+            >
+              <div class="min-w-0">
+                <div class="font-bold flex items-center gap-1.5">
+                  <span>{{ directionRecommendation.strong ? 'Recommended:' : 'Quant Bias:' }}</span>
+                  <span class="text-white">{{ directionRecommendation.label }}</span>
+                </div>
+                <div class="text-[10px] text-zinc-400 truncate mt-0.5">{{ directionRecommendation.reason }}</div>
+              </div>
+              <button
+                v-if="!directionRecommendation.aligned"
+                @click="setInverted(directionRecommendation.invert)"
+                class="shrink-0 px-2.5 py-1 rounded-lg bg-emerald-400 hover:bg-emerald-300 text-[#090B0F] text-[10.5px] font-bold transition-colors"
+              >
+                Apply
               </button>
-              <button @click="setInverted(true)" class="h-10 rounded-lg text-xs font-bold transition-colors" :class="isInverted ? 'bg-rose-500 text-white' : 'text-zinc-400 hover:text-white'">
-                Long {{ basePreset.shortSym }} / Short {{ basePreset.longSym }}
+              <span v-else class="shrink-0 px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[9.5px] font-mono font-bold">
+                ALIGNED
+              </span>
+            </div>
+
+            <div class="grid grid-cols-2 gap-2 p-1 rounded-xl bg-[#090B0F] border border-white/[0.08]">
+              <button @click="setInverted(false)" class="h-10 rounded-lg text-xs font-bold transition-colors relative flex items-center justify-center gap-1" :class="!isInverted ? 'bg-emerald-400 text-[#090B0F]' : 'text-zinc-400 hover:text-white'">
+                <span>Long {{ basePreset.longSym }} / Short {{ basePreset.shortSym }}</span>
+                <span v-if="directionRecommendation && !directionRecommendation.invert" class="w-1.5 h-1.5 rounded-full" :class="!isInverted ? 'bg-[#090B0F]' : 'bg-emerald-400'"></span>
+              </button>
+              <button @click="setInverted(true)" class="h-10 rounded-lg text-xs font-bold transition-colors relative flex items-center justify-center gap-1" :class="isInverted ? 'bg-rose-500 text-white' : 'text-zinc-400 hover:text-white'">
+                <span>Long {{ basePreset.shortSym }} / Short {{ basePreset.longSym }}</span>
+                <span v-if="directionRecommendation && directionRecommendation.invert" class="w-1.5 h-1.5 rounded-full" :class="isInverted ? 'bg-white' : 'bg-emerald-400'"></span>
               </button>
             </div>
 
@@ -250,7 +292,7 @@
             </div>
 
             <div class="grid grid-cols-4 gap-1.5">
-              <button v-for="lv in [2, 3, 4, 5]" :key="lv" @click="leverage = lv" class="py-2 rounded-xl border text-xs font-bold font-mono" :class="leverage === lv ? 'bg-indigo-500/20 border-indigo-400 text-indigo-300' : 'bg-[#090B0F] border-white/[0.08] text-zinc-400'">
+              <button v-for="lv in pairLeverageOptions" :key="lv" @click="leverage = lv" class="py-2 rounded-xl border text-xs font-bold font-mono" :class="leverage === lv ? 'bg-indigo-500/20 border-indigo-400 text-indigo-300' : 'bg-[#090B0F] border-white/[0.08] text-zinc-400'">
                 {{ lv }}x
               </button>
             </div>
@@ -260,9 +302,51 @@
               <button @click="executionStyle = 'maker'" class="py-2 px-3 rounded-xl border text-xs font-semibold" :class="executionStyle === 'maker' ? 'bg-white/[0.1] border-white/30 text-white' : 'bg-[#090B0F] border-white/[0.08] text-zinc-400'">Post-Only</button>
             </div>
 
+            <div class="p-3 rounded-xl border text-[11px] font-mono tabular-nums space-y-1.5" :class="p.edgeGate.passed ? 'bg-emerald-500/5 border-emerald-500/25' : 'bg-rose-500/10 border-rose-500/30'">
+              <div class="flex items-center justify-between font-sans">
+                <span class="font-bold" :class="p.edgeGate.passed ? 'text-emerald-300' : 'text-rose-300'">Net-of-Cost Edge Gate</span>
+                <span class="px-1.5 py-0.5 rounded text-[10px] font-bold" :class="p.edgeGate.passed ? 'bg-emerald-500/20 text-emerald-300' : 'bg-rose-500/20 text-rose-300'">
+                  {{ p.edgeGate.passed ? 'PASS' : 'BLOCKED' }}
+                </span>
+              </div>
+              <div class="flex justify-between text-zinc-400">
+                <span>Expected Reversion</span>
+                <span class="text-white">+{{ p.edgeGate.expectedReversionBps.toFixed(2) }} bps</span>
+              </div>
+              <div class="flex justify-between text-zinc-400">
+                <span>Net Funding Carry (τ₁/₂)</span>
+                <span :class="(p.edgeGate.netFundingCarryBps || 0) >= 0 ? 'text-emerald-300' : 'text-rose-300'">
+                  {{ (p.edgeGate.netFundingCarryBps || 0) >= 0 ? '+' : '' }}{{ (p.edgeGate.netFundingCarryBps || 0).toFixed(2) }} bps
+                </span>
+              </div>
+              <div class="flex justify-between text-zinc-500">
+                <span>Spread (A+B)</span>
+                <span>-{{ (p.edgeGate.spreadABps + p.edgeGate.spreadBBps).toFixed(2) }} bps</span>
+              </div>
+              <div class="flex justify-between text-zinc-500">
+                <span>2×(Phoenix+Flight) + Slip</span>
+                <span>-{{ (2 * (p.edgeGate.phoenixFeeBps + p.edgeGate.flightFeeBps) + p.edgeGate.slippageBps).toFixed(2) }} bps</span>
+              </div>
+              <div class="flex justify-between pt-1 border-t border-white/[0.08] font-bold">
+                <span class="text-zinc-300">Net Edge (Rev − Cost {{ p.edgeGate.totalCostBps.toFixed(2) }})</span>
+                <span :class="p.edgeGate.passed ? 'text-emerald-400' : 'text-rose-400'">
+                  {{ p.edgeGate.netEdgeBps >= 0 ? '+' : '' }}{{ p.edgeGate.netEdgeBps.toFixed(2) }} bps
+                </span>
+              </div>
+            </div>
+
             <div v-if="!p.tradeableSignal" class="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200 space-y-2">
-              <div>{{ p.signalGateReason || 'No active statistical signal (|Z| < 1.5σ).' }}</div>
-              <label class="flex items-center gap-2 text-[11px] text-zinc-300 cursor-pointer select-none">
+              <div class="flex items-center justify-between gap-2">
+                <span>{{ p.signalGateReason || 'No active statistical signal (|Z| < 1.5σ).' }}</span>
+                <button
+                  v-if="String(p.signalGateReason || '').startsWith('Min 1-lot')"
+                  @click="setCapitalPct(1.0); leverage = Math.min(10, Math.max(...pairLeverageOptions))"
+                  class="shrink-0 px-2 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-[#090B0F] text-[10px] font-bold"
+                >
+                  Use 100% · 10x
+                </button>
+              </div>
+              <label v-if="!String(p.signalGateReason || '').startsWith('Min 1-lot')" class="flex items-center gap-2 text-[11px] text-zinc-300 cursor-pointer select-none">
                 <input v-model="proOverride" type="checkbox" class="rounded border-white/20 bg-[#090B0F]" />
                 <span>Force discretionary execution (Override RiskGate)</span>
               </label>
@@ -290,16 +374,16 @@
             <button
               v-else
               @click="executeAtomicPair"
-              :disabled="busy || !p.valid"
+              :disabled="busy || !p.valid || (!p.edgeGate.passed && !proOverride)"
               class="w-full h-11 rounded-xl bg-emerald-400 hover:bg-emerald-300 disabled:opacity-45 text-[#090B0F] text-sm font-bold"
             >
-              {{ busy ? 'Processing...' : !p.valid ? 'No Active Signal (Wait)' : `Execute (${p.netTpPnlUsd >= 0 ? '+' : ''}$${p.netTpPnlUsd.toFixed(2)} est.)` }}
+              {{ busy ? 'Processing...' : (!p.edgeGate.passed && !proOverride) ? 'Blocked: Net Edge ≤ 0 bps' : !p.valid ? 'Check Margin / Signal' : `Execute (${p.netTpPnlUsd >= 0 ? '+' : ''}$${p.netTpPnlUsd.toFixed(2)} est.)` }}
             </button>
             <button
               v-if="effectiveEquityUsd > 0"
               @click="simulateAtomicPairRpc"
-              :disabled="busy || !p.valid"
-              class="w-full h-9 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-xs font-semibold text-zinc-300"
+              :disabled="busy || !p.valid || (!p.edgeGate.passed && !proOverride)"
+              class="w-full h-9 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-xs font-semibold text-zinc-300 disabled:opacity-45"
             >
               Pre-Flight Simulation (Solana Mainnet)
             </button>
@@ -475,6 +559,7 @@ import { useProtocolStore } from '../stores/protocol.js'
 import {
   signAndSendMainnetTransaction,
 } from '../core/domain/SolanaWalletService.js'
+import { sanitizeDeltaQuery } from '../core/domain/deepLinkSanitizer.js'
 import { ensureWasmLoaded } from '../core/rust/targetsfiBridge.js'
 import {
   fetchAllPhoenixPerpMarketsWithStats,
@@ -488,6 +573,7 @@ import {
   activatePhoenixReferral,
   buildAtomicPairMainnetTx,
   buildCancelAllOrdersTx,
+  buildDeltaRebalanceTx,
   checkPhoenixWalletReferral,
   computeSyntheticPairPlan,
   computeTargetPerpCompounding,
@@ -616,7 +702,12 @@ const currentDayRow = computed(
 const currentDayTargetUsd = computed(() => currentDayRow.value.targetUsd)
 
 const basePreset = computed(
-  () => CURATED_PAIR_PRESETS.find((p) => p.id === activePresetId.value) || CURATED_PAIR_PRESETS[0],
+  () =>
+    CURATED_PAIR_PRESETS.find((p) => p.id === activePresetId.value) || {
+      id: 'custom',
+      longSym: isInverted.value ? shortSymbol.value : longSymbol.value,
+      shortSym: isInverted.value ? longSymbol.value : shortSymbol.value,
+    },
 )
 
 const marketA = computed(() => {
@@ -639,6 +730,42 @@ const activeScan = computed(() => pairScanMap.value[activePresetId.value] || nul
 const bestActionablePreset = computed(() =>
   CURATED_PAIR_PRESETS.find((pr) => pairScanMap.value[pr.id]?.actionable) || null,
 )
+const pairLeverageOptions = computed(() => {
+  const maxL = Math.max(2, Math.min(20, Number(marketA.value?.maxLeverage || 20), Number(marketB.value?.maxLeverage || 20)))
+  const opts = [2, 5, 10, 20].filter((x) => x <= maxL)
+  return opts.length ? opts : [2, 3, 4, 5]
+})
+
+const directionRecommendation = computed(() => {
+  const aSym = basePreset.value.longSym
+  const bSym = basePreset.value.shortSym
+  const st = telemetry.value?.stats
+  const baseZ = activeScan.value?.zScore ?? (isInverted.value ? -(st?.zScore ?? 0) : (st?.zScore ?? 0))
+  const carryBps = Number(telemetry.value?.netFundingHourlyBps ?? 0)
+  const baseCarryBps = isInverted.value ? -carryBps : carryBps
+  const isMR = st ? st.isMeanReverting : Boolean(activeScan.value?.isMeanReverting)
+
+  let recInvert = false
+  if (Math.abs(baseZ) >= 0.15) {
+    recInvert = baseZ > 0
+  } else {
+    recInvert = baseCarryBps < 0
+  }
+  const longRec = recInvert ? bSym : aSym
+  const shortRec = recInvert ? aSym : bSym
+  const strong = isMR && Math.abs(baseZ) >= 1.5
+  const reason = Math.abs(baseZ) >= 0.15
+    ? `Z = ${baseZ >= 0 ? '+' : ''}${baseZ.toFixed(2)}σ (${longRec} undervalued vs ${shortRec})`
+    : `Spread near equilibrium · favored by net funding carry`
+  return {
+    invert: recInvert,
+    aligned: isInverted.value === recInvert,
+    strong,
+    label: `Long ${longRec} / Short ${shortRec}`,
+    reason,
+  }
+})
+
 const recommendedInvert = computed(() => {
   const sc = activeScan.value
   if (sc && sc.actionable && sc.recommendedInvert !== null && sc.recommendedInvert !== undefined) {
@@ -708,6 +835,20 @@ const p = computed(() => ({
   rrRatio: plan.value?.rrRatio ?? 0,
   timeStopHours: plan.value?.timeStopHours ?? 24,
   netEdgeBps: plan.value?.netEdgeBps ?? 0,
+  netFundingHourlyBps: plan.value?.netFundingHourlyBps ?? telemetry.value?.netFundingHourlyBps ?? 0,
+  edgeGate: plan.value?.edgeGate ?? {
+    passed: false,
+    expectedReversionBps: 0,
+    netFundingCarryBps: 0,
+    spreadABps: 0,
+    spreadBBps: 0,
+    phoenixFeeBps: 3.5,
+    flightFeeBps: 2,
+    slippageBps: 0,
+    totalCostBps: 0,
+    netEdgeBps: 0,
+    reason: '',
+  },
   totalFeeUsd: plan.value?.totalFeeUsd ?? 0,
   vwapImpactBps: plan.value?.vwapImpactBps ?? 0,
   requiredSpreadReversionPct: plan.value?.requiredSpreadReversionPct ?? 0,
@@ -753,22 +894,36 @@ function formatPrice(px) {
   return n.toFixed(4)
 }
 
-function parseUrlPairParams() {
+function parseUrlPairParams(marketList = allMarkets.value) {
   if (typeof window === 'undefined') return null
   const hashQueryIdx = window.location.hash.indexOf('?')
   const searchStr = hashQueryIdx !== -1 ? window.location.hash.slice(hashQueryIdx) : window.location.search
   const params = new URLSearchParams(searchStr)
-  const pairId = params.get('pair')
-  const inv = params.get('inv') === '1'
-  if (pairId && CURATED_PAIR_PRESETS.some((pr) => pr.id === pairId)) {
-    return { pairId, inv }
-  }
-  return null
+  return sanitizeDeltaQuery(Object.fromEntries(params.entries()), marketList, CURATED_PAIR_PRESETS)
+}
+
+function applyUrlPairParams(urlParams) {
+  if (!urlParams) return
+  activePresetId.value = urlParams.pairId
+  isInverted.value = urlParams.inv
+  longSymbol.value = urlParams.longSym
+  shortSymbol.value = urlParams.shortSym
+  if (urlParams.lev !== null) leverage.value = urlParams.lev
+  if (urlParams.alloc !== null) allocationPct.value = urlParams.alloc
+  if (urlParams.style !== null) executionStyle.value = urlParams.style
 }
 
 async function shareActiveSetup() {
   if (typeof window === 'undefined') return
-  const shareUrl = `${window.location.origin}${window.location.pathname}?pair=${encodeURIComponent(activePresetId.value)}&inv=${isInverted.value ? '1' : '0'}`
+  const qs = new URLSearchParams({
+    ...(activePresetId.value ? { pair: activePresetId.value, inv: isInverted.value ? '1' : '0' } : {}),
+    long: longSymbol.value,
+    short: shortSymbol.value,
+    lev: String(leverage.value),
+    alloc: String(allocationPct.value),
+    style: executionStyle.value,
+  })
+  const shareUrl = `${window.location.origin}${window.location.pathname}?${qs.toString()}`
   try {
     await navigator.clipboard.writeText(shareUrl)
     copiedShare.value = true
@@ -868,11 +1023,16 @@ async function refreshWalletStatus() {
   if (reqId !== walletStatusSeq || isUnmounted || protocolStore.walletAddress !== targetWallet) return
   referralState.value = refCheck.linked ? 'active' : 'pending'
   linkedTraderPda.value = refCheck.traderPda || ''
-  onchainMarginReady.value = Boolean(refCheck.onchainInitialized || accountState.value?.initialized)
+  onchainMarginReady.value = Boolean(
+    refCheck.onchainInitialized ||
+      accountState.value?.initialized ||
+      Number(accountState.value?.equityUsd || 0) > 0 ||
+      Number(protocolStore.phoenixEquityUsd || 0) > 0,
+  )
 }
 
 async function activateMyReferral() {
-  if (!protocolStore.walletAddress || protocolStore.walletMode !== 'connected') {
+  if (!(await protocolStore.ensureWalletSigner())) {
     protocolStore.openWalletModal()
     return
   }
@@ -902,8 +1062,28 @@ async function activateMyReferral() {
   }
 }
 
+async function sendProtectedDeltaTx(built) {
+  const sendConn = built.activeRpcUrl && built.activeRpcUrl !== MAINNET_RPC_URL
+    ? new Connection(built.activeRpcUrl, 'confirmed')
+    : mainnetConn
+  return signAndSendMainnetTransaction(
+    built.transaction,
+    sendConn,
+    protocolStore.walletProvider || 'auto',
+    {
+      ...built,
+      securityPolicy: {
+        expectedFeePayer: protocolStore.walletAddress,
+        phoenixProgramId: built.phoenixProgramId,
+        flightProgramId: built.flightProgramId,
+        allowSplToken: false,
+      },
+    },
+  )
+}
+
 async function cancelOrdersForSymbol(symbol) {
-  if (!protocolStore.walletAddress || protocolStore.walletMode !== 'connected') {
+  if (!(await protocolStore.ensureWalletSigner())) {
     protocolStore.openWalletModal()
     return
   }
@@ -915,12 +1095,7 @@ async function cancelOrdersForSymbol(symbol) {
       symbol,
       connection: mainnetConn,
     })
-    const sig = await signAndSendMainnetTransaction(
-      built.transaction,
-      mainnetConn,
-      protocolStore.walletProvider || 'auto',
-      { blockhash: built.blockhash, lastValidBlockHeight: built.lastValidBlockHeight },
-    )
+    const sig = await sendProtectedDeltaTx(built)
     await refreshAccountState()
     await protocolStore.refreshPhoenixFunds().catch(() => {})
     statusMessage.value = { kind: 'ok', text: `${symbol} orders cancelled.`, url: `https://solscan.io/tx/${sig}` }
@@ -931,9 +1106,41 @@ async function cancelOrdersForSymbol(symbol) {
   }
 }
 
+async function rebalanceAccountDelta() {
+  if (!(await protocolStore.ensureWalletSigner())) {
+    protocolStore.openWalletModal()
+    return
+  }
+  busy.value = true
+  statusMessage.value = null
+  try {
+    const built = await buildDeltaRebalanceTx({
+      account: protocolStore.walletAddress,
+      openPositions: accountState.value?.openPositions || [],
+      markets: allMarkets.value,
+      connection: mainnetConn,
+    })
+    if (built.simulation && !built.simulation.ok) {
+      throw new Error(`Rebalance simulation failed: ${JSON.stringify(built.simulation.err, (_, v) => (typeof v === 'bigint' ? v.toString() : v))}`)
+    }
+    const sig = await sendProtectedDeltaTx(built)
+    await refreshAccountState()
+    await protocolStore.refreshPhoenixFunds().catch(() => {})
+    statusMessage.value = {
+      kind: 'ok',
+      text: `Delta rebalanced: trimmed ${built.plan.exactUnits} ${built.plan.symbol} (~$${built.plan.trimNotionalUsd})`,
+      url: `https://solscan.io/tx/${sig}`,
+    }
+  } catch (err) {
+    statusMessage.value = { kind: 'error', text: err?.message || 'Error rebalancing delta.', url: '' }
+  } finally {
+    busy.value = false
+  }
+}
+
 async function executeAtomicPair() {
   statusMessage.value = null
-  if (!protocolStore.walletAddress || protocolStore.walletMode !== 'connected') {
+  if (!(await protocolStore.ensureWalletSigner())) {
     protocolStore.openWalletModal()
     return
   }
@@ -941,15 +1148,22 @@ async function executeAtomicPair() {
     protocolStore.openFundsModal('deposit')
     return
   }
-  if (allocatedCapitalUsd.value < 25) {
-    statusMessage.value = { kind: 'error', text: 'Minimum allocated capital is $25.00 USDC.', url: '' }
+  if (effectiveEquityUsd.value < 1) {
+    statusMessage.value = { kind: 'error', text: 'Minimum balance is $1.00 USDC.', url: '' }
+    return
+  }
+
+  const snapPlan = plan.value
+  if (!snapPlan?.edgeGate?.passed && !proOverride.value) {
+    statusMessage.value = { kind: 'error', text: snapPlan?.edgeGate?.reason || 'Fail-closed: Net edge ≤ 0 bps.', url: '' }
     return
   }
 
   busy.value = true
   try {
-    const snapPlan = plan.value
-    if (!onchainMarginReady.value) {
+    // Phoenix equity already detected -> trader PDA is live, skip redundant referral/PDA RPC gate
+    const hasPhoenixEquity = effectiveEquityUsd.value > 0 || Number(protocolStore.phoenixEquityUsd || 0) > 0
+    if (!hasPhoenixEquity && !onchainMarginReady.value) {
       await refreshWalletStatus()
       if (!onchainMarginReady.value) {
         protocolStore.openFundsModal('deposit')
@@ -968,12 +1182,7 @@ async function executeAtomicPair() {
     if (!sim.ok) {
       throw new Error(`Simulation failed: ${JSON.stringify(sim.err, (_, v) => (typeof v === 'bigint' ? v.toString() : v))}`)
     }
-    const sig = await signAndSendMainnetTransaction(
-      built.transaction,
-      mainnetConn,
-      protocolStore.walletProvider || 'auto',
-      { blockhash: built.blockhash, lastValidBlockHeight: built.lastValidBlockHeight },
-    )
+    const sig = await sendProtectedDeltaTx(built)
     const url = `https://solscan.io/tx/${sig}`
     executions.value.unshift({
       id: sig,
@@ -998,14 +1207,15 @@ async function executeAtomicPair() {
 }
 
 async function closeAtomicPair(ex) {
-  if (!protocolStore.walletAddress || protocolStore.walletMode !== 'connected') {
+  if (!(await protocolStore.ensureWalletSigner())) {
     protocolStore.openWalletModal()
     return
   }
   busy.value = true
   statusMessage.value = null
   try {
-    if (!onchainMarginReady.value) {
+    const hasPhoenixEquityClose = effectiveEquityUsd.value > 0 || Number(protocolStore.phoenixEquityUsd || 0) > 0
+    if (!hasPhoenixEquityClose && !onchainMarginReady.value) {
       await refreshWalletStatus()
       if (!onchainMarginReady.value) {
         throw new Error('Phoenix Mainnet PDA not detected. Cannot close on-chain.')
@@ -1022,12 +1232,7 @@ async function closeAtomicPair(ex) {
       action: 'close',
       connection: mainnetConn,
     })
-    const sig = await signAndSendMainnetTransaction(
-      built.transaction,
-      mainnetConn,
-      protocolStore.walletProvider || 'auto',
-      { blockhash: built.blockhash, lastValidBlockHeight: built.lastValidBlockHeight },
-    )
+    const sig = await sendProtectedDeltaTx(built)
     ex.solscanUrl = `https://solscan.io/tx/${sig}`
     ex.closed = true
     if (!completedDays.value.includes(ex.day)) {
@@ -1050,8 +1255,8 @@ async function simulateAtomicPairRpc() {
     protocolStore.openWalletModal()
     return
   }
-  if (allocatedCapitalUsd.value < 25) {
-    statusMessage.value = { kind: 'error', text: 'Minimum allocated capital is $25.00 USDC.', url: '' }
+  if (effectiveEquityUsd.value < 1) {
+    statusMessage.value = { kind: 'error', text: 'Minimum balance is $1.00 USDC.', url: '' }
     return
   }
   busy.value = true
@@ -1093,13 +1298,9 @@ onMounted(async () => {
   isUnmounted = false
   loadSavedProgress()
 
-  const urlParams = parseUrlPairParams()
+  let urlParams = parseUrlPairParams()
   if (urlParams) {
-    const chosen = CURATED_PAIR_PRESETS.find((pr) => pr.id === urlParams.pairId) || CURATED_PAIR_PRESETS[0]
-    activePresetId.value = chosen.id
-    isInverted.value = urlParams.inv
-    longSymbol.value = urlParams.inv ? chosen.shortSym : chosen.longSym
-    shortSymbol.value = urlParams.inv ? chosen.longSym : chosen.shortSym
+    applyUrlPairParams(urlParams)
   }
 
   // Load initial pair chart & markets immediately without waiting for full 5-pair scan
@@ -1114,6 +1315,14 @@ onMounted(async () => {
   phoenixLive.value = mktRes.live
   if (mktRes.live && mktRes.markets.length > 0) {
     allMarkets.value = mktRes.markets
+    if (!urlParams) {
+      urlParams = parseUrlPairParams(mktRes.markets)
+      if (urlParams) {
+        applyUrlPairParams(urlParams)
+        await refreshPairData()
+        if (isUnmounted) return
+      }
+    }
   }
 
   const scan = await scanTop5PairsSnapshot()

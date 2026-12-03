@@ -130,8 +130,8 @@
         </div>
       </main>
 
-      <!-- Pinned Bottom Ticker Bar (Hidden on /perp to avoid duplicating live market ticker & maximize chart height) -->
-      <footer v-if="currentToolKey !== 'targetsperp'" class="hidden md:flex h-7 px-4 bg-[#090B0F] border-t border-white/[0.07] items-center justify-between text-[11px] font-mono tabular-nums shrink-0 z-30 select-none">
+      <!-- Pinned Bottom Ticker Bar (Constant across all pages) -->
+      <footer class="hidden md:flex h-7 px-4 bg-[#090B0F] border-t border-white/[0.07] items-center justify-between text-[11px] font-mono tabular-nums shrink-0 z-30 select-none">
         <div class="flex items-center gap-4 min-w-0">
           <!-- System Status -->
           <div class="flex items-center gap-1.5 text-emerald-400">

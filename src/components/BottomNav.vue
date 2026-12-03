@@ -10,11 +10,10 @@
       class="flex flex-col items-center justify-center min-w-[56px] min-h-[44px] px-2 py-1 rounded-xl transition-colors"
       :class="isItemActive(item) ? 'text-blue-400 bg-blue-500/10' : 'text-zinc-400 hover:text-white'"
     >
-      <img
-        :src="item.icon"
-        alt=""
-        class="w-4 h-4 object-contain mb-1"
-        :class="isItemActive(item) ? 'brightness-125' : 'opacity-60 grayscale'"
+      <NavIcon
+        :name="item.key"
+        class="mb-1"
+        :class="isItemActive(item) ? 'text-blue-400' : 'text-zinc-400'"
       />
       <span class="text-[9.5px] font-bold tracking-tight whitespace-nowrap">{{ item.label }}</span>
     </button>
@@ -34,6 +33,8 @@
 </template>
 
 <script setup>
+import NavIcon from './NavIcon.vue'
+
 const props = defineProps({
   active: { type: String, required: true },
 })
@@ -41,10 +42,10 @@ const props = defineProps({
 defineEmits(['navigate', 'toggle-sidebar'])
 
 const navItems = [
-  { key: 'targetsperp', label: 'Targets Perp',       icon: '/logos/targetsfi-blanco.png', matchKeys: ['targetsperp'] },
-  { key: 'marketdelta', label: 'Market Delta',       icon: '/logos/targetsfi-blanco.png', matchKeys: ['marketdelta', 'targetbox'] },
-  { key: 'perpoptions', label: 'Isolated Knock-Out', icon: '/logos/oraculo-icon-dark.png', matchKeys: ['perpoptions'] },
-  { key: 'journaling',  label: 'Verified Journal',   icon: '/logos/docs-icon.svg', matchKeys: ['journaling'] },
+  { key: 'targetsperp', label: 'Perp Terminal',    matchKeys: ['targetsperp'] },
+  { key: 'marketdelta', label: 'Delta Neutral',    matchKeys: ['marketdelta', 'targetbox'] },
+  { key: 'heatmap',     label: 'Liquidity Map',    matchKeys: ['heatmap'] },
+  { key: 'journaling',  label: 'On-Chain Journal', matchKeys: ['journaling'] },
 ]
 
 function isItemActive(item) {

@@ -26,7 +26,7 @@ export const TOOL_ROUTES = [
   { key: 'ev',          es: 'calculadora-valor-esperado',   en: 'expected-value-calculator',pt: 'calculadora-valor-esperado',component: RiskTerminal },
   { key: 'streak',      es: 'probabilidad-de-rachas',       en: 'loss-streak-probability',  pt: 'probabilidade-de-sequencias',component: RiskTerminal },
   { key: 'interes',     es: 'calculadora-interes-compuesto',en: 'compound-interest-calculator',pt: 'calculadora-juros-compostos',component: RiskTerminal },
-  { key: 'targets',     es: 'objetivos-de-inversion',       en: 'investment-targets',       pt: 'meus-targets',             component: Targets },
+  { key: 'targets',     es: 'portfolio',                    en: 'portfolio',                pt: 'portfolio',                component: Targets },
 ]
 
 // Build flat route list — clean English routes without /en/ prefix

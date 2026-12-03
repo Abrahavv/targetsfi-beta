@@ -1,0 +1,454 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  ComputeBudgetProgram,
+  PublicKey,
+  SystemProgram,
+  TransactionInstruction,
+  TransactionMessage,
+  VersionedTransaction,
+} from '@solana/web3.js'
+import { createPhoenixClient } from '@ellipsis-labs/rise'
+
+import { assertTransactionSafety } from '../src/core/domain/SolanaWalletService.js'
+import { sanitizeDeltaQuery, sanitizePerpQuery } from '../src/core/domain/deepLinkSanitizer.js'
+import {
+  PHOENIX_BUILDER_AUTHORITY,
+  PHOENIX_DEFAULT_REFERRAL_CODE,
+  PHOENIX_EMBER_PROGRAM_ID,
+  PHOENIX_FLIGHT_FEE_BPS,
+  PHOENIX_FLIGHT_PROGRAM_ID,
+  PHOENIX_PERP_PROGRAM_ID_FALLBACK,
+  activateVirginUserReferral,
+  buildCancelAllOrdersTx,
+  buildPhoenixDepositTx,
+  buildPhoenixWithdrawTx,
+  buildRegisterFlightBuilderTx,
+  buildSingleReduceOnlyCloseTx,
+  buildTargetPerpAtomicTx,
+  checkVirginReferralStatus,
+  fetchWalletUsdcBalance,
+  maybeWrapWithFlight,
+  resolvePhoenixProgramId,
+} from '../src/core/phoenix/PhoenixNativeService.js'
+import {
+  CURATED_PAIR_PRESETS,
+  FALLBACK_MARKETS,
+  computeDeltaRebalancePlan,
+  evaluatePairNetEdge,
+} from '../src/core/phoenix/PhoenixPairEngine.js'
+
+function createPrng(seed = 0x51a7f00d) {
+  let a = seed >>> 0
+  return () => {
+    a |= 0
+    a = (a + 0x6d2b79f5) | 0
+    let t = Math.imul(a ^ (a >>> 15), 1 | a)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+function randomPubkey(rand) {
+  const buf = new Uint8Array(32)
+  for (let i = 0; i < 32; i++) buf[i] = Math.floor(rand() * 256)
+  return new PublicKey(buf)
+}
+
+function buildDummyV0Tx(feePayerPk, programIds) {
+  const ixs = programIds.map((pid) => new TransactionInstruction({
+    programId: new PublicKey(pid),
+    keys: [{ pubkey: feePayerPk, isSigner: true, isWritable: true }],
+    data: Uint8Array.of(1, 2, 3),
+  }))
+  const msg = new TransactionMessage({
+    payerKey: feePayerPk,
+    recentBlockhash: '11111111111111111111111111111111',
+    instructions: ixs,
+  }).compileToV0Message()
+  return new VersionedTransaction(msg)
+}
+
+test('P1 (Security Allowlist): assertTransactionSafety blocks unauthorized/SystemProgram/feePayer-mismatch across 250 fuzzed txs', () => {
+  const rand = createPrng(101)
+  const allowedTrading = [
+    ComputeBudgetProgram.programId.toBase58(),
+    'MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr',
+    PHOENIX_PERP_PROGRAM_ID_FALLBACK,
+    PHOENIX_FLIGHT_PROGRAM_ID,
+  ]
+
+  for (let i = 0; i < 250; i++) {
+    const userPk = randomPubkey(rand)
+    const userAddr = userPk.toBase58()
+    const policy = {
+      expectedFeePayer: userAddr,
+      phoenixProgramId: PHOENIX_PERP_PROGRAM_ID_FALLBACK,
+      flightProgramId: PHOENIX_FLIGHT_PROGRAM_ID,
+      allowSplToken: false,
+    }
+
+    // Valid trading subset must pass
+    const validPids = [allowedTrading[i % allowedTrading.length], PHOENIX_PERP_PROGRAM_ID_FALLBACK]
+    const validTx = buildDummyV0Tx(userPk, validPids)
+    assert.doesNotThrow(() => assertTransactionSafety(validTx, policy))
+
+    // Top-level SystemProgram must ALWAYS fail even with allowSplToken=true
+    const sysTx = buildDummyV0Tx(userPk, [SystemProgram.programId.toBase58()])
+    assert.throws(() => assertTransactionSafety(sysTx, { ...policy, allowSplToken: true }), /Security gate blocked/)
+
+    // Arbitrary third-party program ID must ALWAYS fail
+    const roguePid = randomPubkey(rand).toBase58()
+    if (!allowedTrading.includes(roguePid) && roguePid !== PHOENIX_EMBER_PROGRAM_ID) {
+      const rogueTx = buildDummyV0Tx(userPk, [PHOENIX_PERP_PROGRAM_ID_FALLBACK, roguePid])
+      assert.throws(() => assertTransactionSafety(rogueTx, policy), /Security gate blocked/)
+    }
+
+    // Mismatched feePayer must ALWAYS fail
+    const otherPk = randomPubkey(rand)
+    if (otherPk.toBase58() !== userAddr) {
+      const spoofTx = buildDummyV0Tx(otherPk, [PHOENIX_PERP_PROGRAM_ID_FALLBACK])
+      assert.throws(() => assertTransactionSafety(spoofTx, policy), /feePayer mismatch/)
+    }
+
+    // Ember must fail on trading txs (allowSplToken=false) and pass when allowSplToken=true
+    const emberTx = buildDummyV0Tx(userPk, [PHOENIX_PERP_PROGRAM_ID_FALLBACK, PHOENIX_EMBER_PROGRAM_ID])
+    assert.throws(() => assertTransactionSafety(emberTx, policy), /Security gate blocked/)
+    assert.doesNotThrow(() => assertTransactionSafety(emberTx, { ...policy, allowSplToken: true }))
+  }
+})
+
+test('P2 (Edge Gate Net-of-Cost): evaluatePairNetEdge preserves exact sign invariant over 300 fuzzed inputs', () => {
+  const rand = createPrng(202)
+  const nonNeg = (v, fb = 0) => (Number.isFinite(Number(v)) && Number(v) >= 0 ? Number(v) : fb)
+
+  for (let i = 0; i < 300; i++) {
+    const pickWeird = (n) => (rand() < 0.08 ? [NaN, Infinity, -Infinity, -10, undefined][Math.floor(rand() * 5)] : n)
+    const input = {
+      expectedReversionBps: pickWeird(rand() * 120),
+      netFundingCarryBps: rand() < 0.1 ? NaN : (rand() - 0.5) * 40,
+      spreadABps: pickWeird(rand() * 15),
+      spreadBBps: pickWeird(rand() * 15),
+      phoenixFeeBps: pickWeird(rand() * 10),
+      flightFeeBps: pickWeird(rand() * 5),
+      slippageBps: pickWeird(rand() * 25),
+    }
+
+    const res = evaluatePairNetEdge(input)
+    const expRev = nonNeg(input.expectedReversionBps, 0)
+    const sA = nonNeg(input.spreadABps, 0)
+    const sB = nonNeg(input.spreadBBps, 0)
+    const phx = nonNeg(input.phoenixFeeBps, 3.5)
+    const flt = nonNeg(input.flightFeeBps, PHOENIX_FLIGHT_FEE_BPS)
+    const slip = nonNeg(input.slippageBps, 0)
+    const carry = Number.isFinite(Number(input.netFundingCarryBps))
+      ? Math.max(-500, Math.min(500, Number(input.netFundingCarryBps)))
+      : 0
+
+    const exactCost = sA + sB + 2 * (phx + flt) + slip
+    const exactGross = expRev + carry
+    const expectedPass = exactGross > exactCost
+    assert.equal(res.passed, expectedPass)
+    assert.ok(Number.isFinite(res.netEdgeBps))
+    assert.ok(Number.isFinite(res.totalCostBps))
+  }
+})
+
+test('P3 (Deep-Link Fuzzing): sanitizePerpQuery & sanitizeDeltaQuery reject XSS/overflow/equal-legs over 250 trials', () => {
+  const rand = createPrng(303)
+  const payloads = [
+    '<script>alert(1)</script>',
+    '../../etc/passwd',
+    'SOL;DROP TABLE',
+    'UNKNOWN_MKT',
+    'NaN',
+    'Infinity',
+    '-999',
+    '100000000',
+    'SOL',
+    'ETH',
+    'BTC',
+    'NVDA',
+  ]
+  const validSyms = new Set(FALLBACK_MARKETS.map((m) => m.symbol))
+
+  for (let i = 0; i < 250; i++) {
+    const p = (idx) => payloads[(Math.floor(rand() * payloads.length) + idx) % payloads.length]
+    const pq = sanitizePerpQuery(
+      { sym: p(0), side: p(1), risk: p(2), tpUsd: p(3), lev: p(4) },
+      FALLBACK_MARKETS,
+    )
+    if (pq.sym !== null) assert.ok(validSyms.has(pq.sym))
+    if (pq.side !== null) assert.ok(pq.side === 'buy' || pq.side === 'sell')
+    if (pq.risk !== null) assert.ok(pq.risk > 0 && pq.risk <= 1_000_000)
+    if (pq.tpUsd !== null) assert.ok(pq.tpUsd > 0 && pq.tpUsd <= 1_000_000)
+    if (pq.lev !== null) assert.ok(Number.isInteger(pq.lev) && pq.lev >= 1 && pq.lev <= 50)
+
+    const dq = sanitizeDeltaQuery(
+      { pair: p(0), long: p(1), short: p(2), lev: p(3), alloc: p(4), style: p(5) },
+      FALLBACK_MARKETS,
+      CURATED_PAIR_PRESETS,
+    )
+    if (dq !== null) {
+      assert.ok(validSyms.has(dq.longSym))
+      assert.ok(validSyms.has(dq.shortSym))
+      assert.notEqual(dq.longSym, dq.shortSym)
+      if (dq.lev !== null) assert.ok(dq.lev >= 1 && dq.lev <= 5)
+      if (dq.alloc !== null) assert.ok(dq.alloc >= 0.05 && dq.alloc <= 1.0)
+    }
+  }
+})
+
+test('P4 (Flight Attribution & Builder Wallet): programId resolved, external wallets wrap to builder PDA, self-fee blocked', async () => {
+  const client = createPhoenixClient({ auth: false })
+  const snap = await client.api.exchange().getSnapshot()
+  const resolvedPid = resolvePhoenixProgramId(snap, client)
+  assert.equal(resolvedPid, PHOENIX_PERP_PROGRAM_ID_FALLBACK)
+
+  const rand = createPrng(404)
+  const unfundedWallet = randomPubkey(rand).toBase58()
+  const fundedExternalWallet = 'So11111111111111111111111111111111111111112'
+  const plan = {
+    valid: true,
+    side: 'buy',
+    total_base_lots: 2,
+    entry_ticks: 7000,
+    fok_limit_ticks: 7010,
+    sl_ticks: 6800,
+    tp_levels: [{ price_ticks: 7200, base_lots: 2 }],
+  }
+
+  // Unfunded virgin wallet with ConditionalOrders required -> clean SOL rent error (never BigInt TypeError)
+  await assert.rejects(
+    () =>
+      buildTargetPerpAtomicTx({
+        authority: unfundedWallet,
+        market: { symbol: 'SOL' },
+        plan,
+        style: 'fok',
+        includeConditionalSl: true,
+        assumeBuilderRegistered: true,
+      }),
+    /Insufficient SOL \(0\.0000 SOL\)/,
+  )
+
+  // External user with active BuilderState -> wrapped with Flight and targets PHOENIX_FLIGHT_PROGRAM_ID
+  const extBuilt = await buildTargetPerpAtomicTx({
+    authority: fundedExternalWallet,
+    market: { symbol: 'SOL' },
+    plan,
+    style: 'fok',
+    assumeBuilderRegistered: true,
+  })
+  assert.equal(extBuilt.flightWrapped, true)
+  assert.equal(extBuilt.phoenixProgramId, PHOENIX_PERP_PROGRAM_ID_FALLBACK)
+  assert.doesNotThrow(() =>
+    assertTransactionSafety(extBuilt.transaction, {
+      expectedFeePayer: fundedExternalWallet,
+      phoenixProgramId: extBuilt.phoenixProgramId,
+      flightProgramId: extBuilt.flightProgramId,
+      allowSplToken: false,
+    }),
+  )
+  const extKeys = extBuilt.transaction.message.staticAccountKeys.map((k) => k.toBase58())
+  assert.ok(extKeys.includes(PHOENIX_FLIGHT_PROGRAM_ID))
+  assert.ok(extKeys.includes(PHOENIX_BUILDER_AUTHORITY))
+
+  // Close tx also wraps with Flight for external wallets
+  const closeBuilt = await buildSingleReduceOnlyCloseTx({
+    authority: fundedExternalWallet,
+    symbol: 'SOL',
+    side: 'LONG',
+    sizeUnits: 0.05,
+    assumeBuilderRegistered: true,
+  })
+  assert.equal(closeBuilt.flightWrapped, true)
+  assert.doesNotThrow(() =>
+    assertTransactionSafety(closeBuilt.transaction, {
+      expectedFeePayer: fundedExternalWallet,
+      phoenixProgramId: closeBuilt.phoenixProgramId,
+      flightProgramId: closeBuilt.flightProgramId,
+      allowSplToken: false,
+    }),
+  )
+
+  // Builder wallet itself -> NEVER self-wraps (no self-fee)
+  const selfBuilt = await buildTargetPerpAtomicTx({
+    authority: PHOENIX_BUILDER_AUTHORITY,
+    market: { symbol: 'SOL' },
+    plan,
+    style: 'fok',
+    assumeBuilderRegistered: true,
+  })
+  assert.equal(selfBuilt.flightWrapped, false)
+
+  // Verify maybeWrapWithFlight targets exact fee collector Trader PDA of PHOENIX_BUILDER_AUTHORITY
+  const fakeKitIx = {
+    programAddress: PHOENIX_PERP_PROGRAM_ID_FALLBACK,
+    accounts: [],
+    data: new Uint8Array([0]),
+  }
+  const notWrappedSelf = await maybeWrapWithFlight(fakeKitIx, PHOENIX_BUILDER_AUTHORITY, client, snap, {
+    assumeBuilderRegistered: true,
+  })
+  assert.equal(notWrappedSelf, fakeKitIx)
+
+  // Builder registration tx rejects any non-builder wallet and succeeds for PHOENIX_BUILDER_AUTHORITY
+  await assert.rejects(
+    () => buildRegisterFlightBuilderTx({ authority: unfundedWallet }),
+    /Only builder authority/,
+  )
+  const regBuilt = await buildRegisterFlightBuilderTx({ authority: PHOENIX_BUILDER_AUTHORITY, feeBps: 2 })
+  assert.ok(regBuilt.builderStatePda)
+  assert.doesNotThrow(() =>
+    assertTransactionSafety(regBuilt.transaction, {
+      expectedFeePayer: PHOENIX_BUILDER_AUTHORITY,
+      phoenixProgramId: regBuilt.phoenixProgramId,
+      flightProgramId: regBuilt.flightProgramId,
+      allowSplToken: false,
+    }),
+  )
+})
+
+test('P5 (Virgin Referral 8199BEQA): self-referral blocked and default code pinned to 8199BEQA', async () => {
+  assert.equal(PHOENIX_DEFAULT_REFERRAL_CODE, '8199BEQA')
+  const selfStatus = await checkVirginReferralStatus(PHOENIX_BUILDER_AUTHORITY)
+  assert.equal(selfStatus.eligibleForReferral, false)
+  assert.equal(selfStatus.reason, 'self')
+
+  await assert.rejects(
+    () => activateVirginUserReferral({ walletAddress: PHOENIX_BUILDER_AUTHORITY }),
+    /Self-referral blocked/,
+  )
+})
+
+test('P6 (Order Execution Atomicity & No-SL Mode): wireBytes <= 1232, no-SL omits ConditionalOrders, Maker omits ReduceOnly', async () => {
+  const fundedAuth = 'So11111111111111111111111111111111111111112'
+  const zeroSolAuth = randomPubkey(createPrng(606)).toBase58()
+  for (const side of ['buy', 'sell']) {
+    const plan = {
+      valid: true,
+      side,
+      total_base_lots: 5,
+      entry_ticks: 7000,
+      fok_limit_ticks: side === 'buy' ? 7020 : 6980,
+      sl_ticks: side === 'buy' ? 6800 : 7200,
+      tp_levels: [
+        { price_ticks: side === 'buy' ? 7100 : 6900, base_lots: 2 },
+        { price_ticks: side === 'buy' ? 7200 : 6800, base_lots: 3 },
+      ],
+    }
+
+    const withSl = await buildTargetPerpAtomicTx({
+      authority: fundedAuth,
+      market: { symbol: 'SOL' },
+      plan,
+      style: 'fok',
+      includeConditionalSl: true,
+      assumeBuilderRegistered: true,
+    })
+    const withoutSl = await buildTargetPerpAtomicTx({
+      authority: zeroSolAuth,
+      market: { symbol: 'SOL' },
+      plan,
+      style: 'fok',
+      includeConditionalSl: false,
+      assumeBuilderRegistered: true,
+    })
+    assert.ok(withSl.wireBytes <= 1232)
+    assert.ok(withoutSl.wireBytes <= 1232)
+    assert.ok(withoutSl.ixCount < withSl.ixCount)
+    assert.equal(withSl.ocoAttached, false)
+    assert.equal(withoutSl.includeConditionalSl, false)
+    assert.equal(withoutSl.flightWrapped, true)
+
+    // 1-Target FOK + Conditional SL -> Native OCO (zero orphan resting TP limit)
+    const singlePlan = { ...plan, tp_levels: [plan.tp_levels[0]] }
+    const ocoBuilt = await buildTargetPerpAtomicTx({
+      authority: fundedAuth,
+      market: { symbol: 'SOL' },
+      plan: singlePlan,
+      style: 'fok',
+      includeConditionalSl: true,
+      assumeBuilderRegistered: true,
+    })
+    assert.equal(ocoBuilt.ocoAttached, true)
+    assert.ok(ocoBuilt.wireBytes <= 1232)
+    assert.doesNotThrow(() =>
+      assertTransactionSafety(ocoBuilt.transaction, {
+        expectedFeePayer: fundedAuth,
+        phoenixProgramId: ocoBuilt.phoenixProgramId,
+        flightProgramId: ocoBuilt.flightProgramId,
+        allowSplToken: false,
+      }),
+    )
+  }
+
+  const cancelAllBuilt = await buildCancelAllOrdersTx({
+    authority: fundedAuth,
+    symbol: 'SOL',
+    hasLimitOrders: true,
+    includeConditional: true,
+  })
+  assert.ok(cancelAllBuilt.transaction.serialize().byteLength <= 1232)
+  assert.doesNotThrow(() =>
+    assertTransactionSafety(cancelAllBuilt.transaction, {
+      expectedFeePayer: fundedAuth,
+      phoenixProgramId: cancelAllBuilt.phoenixProgramId,
+      flightProgramId: cancelAllBuilt.flightProgramId,
+      allowSplToken: false,
+    }),
+  )
+})
+
+test('P7 (Delta Rebalance & Deposit/Withdraw Safety): monotonic drift reduction and strict allowlist enforcement', async () => {
+  const rand = createPrng(707)
+  for (let i = 0; i < 200; i++) {
+    const pos = [
+      { symbol: 'SOL', side: rand() > 0.5 ? 'LONG' : 'SHORT', size: 1 + rand() * 50, markPrice: 50 + rand() * 150 },
+      { symbol: 'ETH', side: rand() > 0.5 ? 'LONG' : 'SHORT', size: 0.1 + rand() * 5, markPrice: 1200 + rand() * 1000 },
+    ]
+    const plan = computeDeltaRebalancePlan({ openPositions: pos, markets: FALLBACK_MARKETS })
+    if (!plan.needed) {
+      assert.ok(Math.abs(plan.netDeltaUsd) < 5 || pos.length === 0)
+    } else {
+      assert.ok(Math.abs(plan.projectedDeltaUsd) < Math.abs(plan.netDeltaUsd))
+      assert.equal(plan.closeSide, plan.positionSide === 'LONG' ? 'SELL' : 'BUY')
+      assert.ok(plan.baseLots >= 1)
+    }
+  }
+
+  const user = randomPubkey(rand).toBase58()
+  const dep = await buildPhoenixDepositTx({ authority: user, usdcAmount: 25, needsOnboarding: true })
+  assert.throws(
+    () =>
+      assertTransactionSafety(dep.transaction, {
+        expectedFeePayer: user,
+        phoenixProgramId: dep.phoenixProgramId,
+        flightProgramId: dep.flightProgramId,
+        allowSplToken: false,
+      }),
+    /Security gate blocked/,
+  )
+  assert.doesNotThrow(() =>
+    assertTransactionSafety(dep.transaction, {
+      expectedFeePayer: user,
+      phoenixProgramId: dep.phoenixProgramId,
+      flightProgramId: dep.flightProgramId,
+      allowSplToken: true,
+    }),
+  )
+
+  const wd = await buildPhoenixWithdrawTx({ authority: user, usdcAmount: 10 })
+  assert.doesNotThrow(() =>
+    assertTransactionSafety(wd.transaction, {
+      expectedFeePayer: user,
+      phoenixProgramId: wd.phoenixProgramId,
+      flightProgramId: wd.flightProgramId,
+      allowSplToken: true,
+    }),
+  )
+
+  const bal = await fetchWalletUsdcBalance(user, 'https://mainnet.helius-rpc.com/?api-key=bad-key')
+  assert.ok(Number.isFinite(bal) && bal >= 0)
+})
