@@ -1025,7 +1025,7 @@ export async function buildAtomicPairMainnetTx({
             traderWallet: payer.toBase58(),
             traderAccount: compiled.traderAccount,
             traderConditionalOrders: condOrdersAddr,
-            capacity: 32,
+            capacity: 8,
           })
         )
       )

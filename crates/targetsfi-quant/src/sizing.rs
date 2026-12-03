@@ -600,11 +600,11 @@ pub fn compute_target_perp_order_plan(
     } else {
         trade_risk_usd
     };
-    if eff_risk <= 0.05 {
+    if eff_risk <= 0.001 {
         return empty_target_perp_plan(
             &market.symbol,
             side,
-            "Daily risk budget exhausted (< $0.05).",
+            "Daily risk budget exhausted (< $0.001).",
             0.0,
             0.0,
         );
@@ -641,7 +641,7 @@ pub fn compute_target_perp_order_plan(
 
     let scale = 10_f64.powi(market.base_lots_decimals.min(9) as i32);
     let raw_units = notional_target / ref_px;
-    let total_base_lots = (raw_units * scale).round().max(1.0) as u64;
+    let total_base_lots = (raw_units * scale).floor().max(1.0) as u64;
     let total_units = total_base_lots as f64 / scale;
 
     let vwap = walk_orderbook_vwap(bids, asks, side, total_units);

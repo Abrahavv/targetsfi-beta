@@ -804,10 +804,13 @@ export async function simulatePhoenixTx(transaction, rpcUrl = MAINNET_RPC_URL) {
     const logsText = (sim.value.logs || []).join('\n')
     const errStr = JSON.stringify(sim.value.err, (_, v) => (typeof v === 'bigint' ? v.toString() : v))
     let reason = `Simulation failed: ${errStr}`
-    if (/InvalidAccountForFee|Attempt to debit an account but found no record/i.test(errStr + logsText)) {
-      reason = 'Insufficient SOL in your wallet to pay Solana network fees / account rent.'
-    } else if (/insufficient funds|0x1\b/i.test(logsText)) {
-      reason = 'Insufficient USDC balance in your Solana wallet for this deposit.'
+    if (/InvalidAccountForFee|Attempt to debit an account but found no record|insufficient lamports/i.test(errStr + logsText)) {
+      const m = logsText.match(/insufficient lamports\s+(\d+),\s+need\s+(\d+)/i)
+      reason = m
+        ? `Insufficient SOL for account rent/gas (have ${(Number(m[1]) / 1e9).toFixed(4)} SOL, need ${(Number(m[2]) / 1e9).toFixed(4)} SOL).`
+        : 'Insufficient SOL in your wallet to pay Solana network fees / account rent.'
+    } else if (/insufficient funds/i.test(logsText)) {
+      reason = 'Insufficient USDC balance in your wallet or Phoenix subaccount.'
     } else if (/AccountNotInitialized|0xbc4/i.test(logsText)) {
       reason = 'Phoenix Trader PDA is not initialized yet. Retry Deposit to auto-register your PDA.'
     }
@@ -1193,7 +1196,7 @@ export async function buildTargetPerpAtomicTx({
           traderWallet: cleanAuth,
           traderAccount,
           traderConditionalOrders: condOrdersAddr,
-          capacity: 32,
+          capacity: 8,
         }),
       ),
     )
