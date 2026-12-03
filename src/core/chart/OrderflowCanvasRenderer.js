@@ -617,7 +617,7 @@ export function drawLayer2(ctx, mapper, state) {
       if (d.type === 'ray') {
         const dx = x2 - x1
         const dy = y2 - y1
-        const scale = Math.abs(dx) > 1e-3 ? Math.max(1, (plotRight - x1) / dx) : 1
+        const scale = Math.abs(dx) > 1e-3 ? Math.max(1, ((dx > 0 ? plotRight : 0) - x1) / dx) : 1
         ctx.moveTo(x1, y1)
         ctx.lineTo(x1 + dx * scale, y1 + dy * scale)
       } else if (d.type === 'extended') {
@@ -821,12 +821,13 @@ export function drawLayer2(ctx, mapper, state) {
       ctx.strokeStyle = strokeCol
       ctx.lineWidth = lw
       ctx.beginPath()
+      const targetX = dx >= 0 ? plotRight : 0
       ctx.moveTo(x1, y1)
-      ctx.lineTo(plotRight, y1 + (Math.abs(dx) > 1 ? ((plotRight - x1) / dx) * dy : 0))
+      ctx.lineTo(targetX, y1 + (Math.abs(dx) > 1 ? ((targetX - x1) / dx) * dy : 0))
       ctx.moveTo(midX, midY - spreadY)
-      ctx.lineTo(plotRight, midY - spreadY + (Math.abs(dx) > 1 ? ((plotRight - midX) / dx) * dy : 0))
+      ctx.lineTo(targetX, midY - spreadY + (Math.abs(dx) > 1 ? ((targetX - midX) / dx) * dy : 0))
       ctx.moveTo(midX, midY + spreadY)
-      ctx.lineTo(plotRight, midY + spreadY + (Math.abs(dx) > 1 ? ((plotRight - midX) / dx) * dy : 0))
+      ctx.lineTo(targetX, midY + spreadY + (Math.abs(dx) > 1 ? ((targetX - midX) / dx) * dy : 0))
       ctx.moveTo(midX, midY - spreadY)
       ctx.lineTo(midX, midY + spreadY)
       ctx.stroke()
@@ -855,7 +856,7 @@ export function drawLayer2(ctx, mapper, state) {
       const hrs = Math.abs(p2.ts - d.p1.ts) / 3_600_000
       const durStr = hrs >= 24 ? `${(hrs / 24).toFixed(1)}d` : `${hrs.toFixed(1)}h`
       const txt = d.type === 'date_range'
-        ? `${bars} barras · ${durStr}`
+        ? `${bars} bars · ${durStr}`
         : d.type === 'price_range'
           ? `${dp >= 0 ? '+' : '-'}$${formatChartPrice(Math.abs(dp))} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%)`
           : `${dp >= 0 ? '+' : '-'}$${formatChartPrice(Math.abs(dp))} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%) · ${bars}b (${durStr})`
@@ -1188,7 +1189,7 @@ export function drawSubPaneCanvas(ctx, { width, height, candles, viewStart, view
   ctx.lineTo(plotRight + 0.5, height)
   ctx.stroke()
 
-  const lastVal = pane.primary[endIdx]
+  const lastVal = pane.primary?.[endIdx]
   ctx.font = 'bold 10px ui-monospace, monospace'
   ctx.fillStyle = '#A1A1AA'
   ctx.textAlign = 'left'

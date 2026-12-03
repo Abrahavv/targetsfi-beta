@@ -111,7 +111,7 @@
             </div>
             <div class="flex items-center justify-between mt-1.5 gap-1">
               <span class="text-[11px] text-zinc-500 truncate">{{ preset.tag }}</span>
-              <span v-if="pairScanMap[preset.id]" class="text-[11px] font-mono tabular-nums" :class="pairScanMap[preset.id].absZ >= 0.9 ? 'text-emerald-400' : 'text-zinc-400'">
+              <span v-if="pairScanMap[preset.id]" class="text-[11px] font-mono tabular-nums" :class="pairScanMap[preset.id].actionable ? 'text-emerald-400' : 'text-zinc-400'">
                 {{ pairScanMap[preset.id].signalLabel }}
               </span>
             </div>
@@ -162,28 +162,28 @@
                     <button @click="activeMicroLeg = 'B'" class="px-2.5 py-1 rounded-md text-[11px] font-bold" :class="activeMicroLeg === 'B' ? 'bg-rose-500/20 text-rose-300' : 'text-zinc-400'">SHORT {{ shortSymbol }}</button>
                   </div>
                   <span v-if="activeMicro" class="text-[11px] font-mono text-zinc-400">
-                    OBI <strong class="text-white">{{ activeMicro.obiPct }}%</strong> · POC <strong class="text-amber-300">${{ activeMicro.pocPrice.toFixed(2) }}</strong>
+                    OBI <strong class="text-white">{{ activeMicro.obiPct }}%</strong> · POC <strong class="text-amber-300">${{ formatPrice(activeMicro.pocPrice) }}</strong>
                   </span>
                 </div>
                 <div v-if="activeMicro" class="grid grid-cols-1 md:grid-cols-2 gap-3 text-[11px] font-mono tabular-nums">
                   <div class="space-y-0.5">
                     <div v-for="(ask, i) in activeMicro.asks.slice(0, 5).slice().reverse()" :key="`pa-${i}`" class="flex justify-between px-2 py-0.5 rounded bg-rose-500/10">
-                      <span class="text-rose-400">${{ ask.price.toFixed(2) }}</span>
+                      <span class="text-rose-400">${{ formatPrice(ask.price) }}</span>
                       <span class="text-zinc-200">{{ ask.qty.toFixed(2) }}</span>
                     </div>
                     <div class="flex justify-between px-2 py-0.5 bg-white/[0.04] rounded text-[10px]">
                       <span class="text-zinc-400">MID</span>
-                      <span class="font-bold text-white">${{ activeMicro.mid.toFixed(2) }}</span>
+                      <span class="font-bold text-white">${{ formatPrice(activeMicro.mid) }}</span>
                     </div>
                     <div v-for="(bid, i) in activeMicro.bids.slice(0, 5)" :key="`pb-${i}`" class="flex justify-between px-2 py-0.5 rounded bg-emerald-500/10">
-                      <span class="text-emerald-400">${{ bid.price.toFixed(2) }}</span>
+                      <span class="text-emerald-400">${{ formatPrice(bid.price) }}</span>
                       <span class="text-zinc-200">{{ bid.qty.toFixed(2) }}</span>
                     </div>
                   </div>
                   <div class="space-y-1">
                     <div v-for="(bin, i) in activeMicro.hvnBins" :key="`ph-${i}`" class="relative flex justify-between px-2 py-0.5 rounded bg-white/[0.02] overflow-hidden">
                       <div class="absolute inset-y-0 left-0" :class="bin.isPoc ? 'bg-amber-400/25' : 'bg-emerald-400/20'" :style="{ width: bin.pctOfMax + '%' }"></div>
-                      <span class="relative text-zinc-300">${{ bin.mid.toFixed(2) }}</span>
+                      <span class="relative text-zinc-300">${{ formatPrice(bin.mid) }}</span>
                       <span class="relative text-zinc-200">${{ Math.round(bin.totalUsd).toLocaleString() }}</span>
                     </div>
                   </div>
@@ -274,7 +274,14 @@
             </div>
 
             <button
-              v-if="effectiveEquityUsd <= 0"
+              v-if="!protocolStore.walletAddress"
+              @click="protocolStore.openWalletModal()"
+              class="w-full h-11 rounded-xl bg-white hover:bg-zinc-200 text-[#090B0F] text-sm font-bold transition-colors"
+            >
+              Connect Solana Wallet
+            </button>
+            <button
+              v-else-if="effectiveEquityUsd <= 0"
               @click="protocolStore.openFundsModal('deposit')"
               class="w-full h-11 rounded-xl bg-amber-400/15 hover:bg-amber-400/25 border border-amber-400/50 text-amber-200 text-sm font-bold transition-colors"
             >
@@ -420,7 +427,7 @@
                       ? 'bg-emerald-400 text-[#090B0F] hover:bg-emerald-300'
                       : 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300'"
                   >
-                    Close Atomic Pair (+${{ ex.tpUsd.toFixed(2) }})
+                    Close Atomic Pair
                   </button>
                   <span v-else class="text-emerald-400 font-bold">Closed · Day {{ ex.day }}</span>
                   <a v-if="ex.solscanUrl" :href="ex.solscanUrl" target="_blank" rel="noopener noreferrer" class="underline text-zinc-300">Solscan ↗</a>
@@ -542,9 +549,10 @@ const effectiveEquityUsd = computed(() =>
 const freeCollateralUsd = computed(() =>
   Math.max(0, Number(accountState.value?.freeCollateralUsd ?? protocolStore.phoenixFreeCollateralUsd ?? 0)),
 )
-const allocatedCapitalUsd = computed(() =>
-  Number(((freeCollateralUsd.value > 0 ? freeCollateralUsd.value : effectiveEquityUsd.value) * allocationPct.value).toFixed(2)),
-)
+const allocatedCapitalUsd = computed(() => {
+  const base = accountState.value?.initialized ? freeCollateralUsd.value : effectiveEquityUsd.value
+  return Number((base * allocationPct.value).toFixed(2))
+})
 
 // â”€â”€ Persistence â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 function loadSavedProgress() {
@@ -712,7 +720,10 @@ const p = computed(() => ({
 const chartGeometry = computed(() => {
   const pts = telemetry.value?.stats?.points
   if (!Array.isArray(pts) || pts.length < 4) return null
-  const vals = pts.map((pt) => pt.residualPct)
+  const vals = [...pts.map((pt) => pt.residualPct)]
+  if (Number.isFinite(liveResidualPct.value)) {
+    vals.push(liveResidualPct.value)
+  }
   const stdPct = telemetry.value.stats.stdSpreadPct || 1.2
   const minVal = Math.min(...vals, -2.2 * stdPct)
   const maxVal = Math.max(...vals, 2.2 * stdPct)
@@ -788,7 +799,11 @@ async function refreshPairData() {
   }
 }
 
-async function selectPreset(preset, forceInverted = null) {
+let userSelectedPair = false
+
+async function selectPreset(preset, forceInverted = null, fromUser = true) {
+  if (fromUser) userSelectedPair = true
+  proOverride.value = false
   activePresetId.value = preset.id
   const scanInfo = pairScanMap.value[preset.id]
   const inv = forceInverted !== null ? forceInverted : Boolean(scanInfo?.suggestInvert)
@@ -800,6 +815,8 @@ async function selectPreset(preset, forceInverted = null) {
 
 async function setInverted(inv) {
   if (isInverted.value === inv) return
+  userSelectedPair = true
+  proOverride.value = false
   isInverted.value = inv
   longSymbol.value = inv ? basePreset.value.shortSym : basePreset.value.longSym
   shortSymbol.value = inv ? basePreset.value.longSym : basePreset.value.shortSym
@@ -831,20 +848,27 @@ async function refreshAccountState() {
   }
 }
 
+let walletStatusSeq = 0
+
 async function refreshWalletStatus() {
-  if (!protocolStore.walletAddress) {
+  const targetWallet = protocolStore.walletAddress
+  const reqId = ++walletStatusSeq
+  if (!targetWallet) {
     referralState.value = 'unknown'
     onchainMarginReady.value = false
     accountState.value = null
+    accountNetDeltaUsd.value = null
+    linkedTraderPda.value = ''
     return
   }
   const [refCheck] = await Promise.all([
-    checkPhoenixWalletReferral(protocolStore.walletAddress, mainnetConn),
+    checkPhoenixWalletReferral(targetWallet, mainnetConn),
     refreshAccountState(),
   ])
+  if (reqId !== walletStatusSeq || isUnmounted || protocolStore.walletAddress !== targetWallet) return
   referralState.value = refCheck.linked ? 'active' : 'pending'
   linkedTraderPda.value = refCheck.traderPda || ''
-  onchainMarginReady.value = Boolean(refCheck.onchainInitialized)
+  onchainMarginReady.value = Boolean(refCheck.onchainInitialized || accountState.value?.initialized)
 }
 
 async function activateMyReferral() {
@@ -987,8 +1011,9 @@ async function closeAtomicPair(ex) {
         throw new Error('Phoenix Mainnet PDA not detected. Cannot close on-chain.')
       }
     }
-    const mA = allMarkets.value.find((m) => m.symbol === ex.longSym) || marketA.value
-    const mB = allMarkets.value.find((m) => m.symbol === ex.shortSym) || marketB.value
+    const mA = allMarkets.value.find((m) => m.symbol === ex.longSym) || FALLBACK_MARKETS.find((m) => m.symbol === ex.longSym)
+    const mB = allMarkets.value.find((m) => m.symbol === ex.shortSym) || FALLBACK_MARKETS.find((m) => m.symbol === ex.shortSym)
+    if (!mA || !mB) throw new Error(`Market specs missing for ${ex.longSym}/${ex.shortSym}`)
     const built = await buildAtomicPairMainnetTx({
       account: protocolStore.walletAddress,
       marketA: mA,
@@ -1012,7 +1037,7 @@ async function closeAtomicPair(ex) {
     persistProgress()
     await refreshAccountState()
     await protocolStore.refreshPhoenixFunds()
-    statusMessage.value = { kind: 'ok', text: `Session ${ex.day} completed (+$${ex.tpUsd.toFixed(2)}).`, url: ex.solscanUrl || '' }
+    statusMessage.value = { kind: 'ok', text: `Session ${ex.day} closed on Phoenix Mainnet.`, url: ex.solscanUrl || '' }
   } catch (err) {
     statusMessage.value = { kind: 'error', text: err?.message || 'Error closing pair.', url: '' }
   } finally {
@@ -1023,6 +1048,10 @@ async function closeAtomicPair(ex) {
 async function simulateAtomicPairRpc() {
   if (!protocolStore.walletAddress) {
     protocolStore.openWalletModal()
+    return
+  }
+  if (allocatedCapitalUsd.value < 25) {
+    statusMessage.value = { kind: 'error', text: 'Minimum allocated capital is $25.00 USDC.', url: '' }
     return
   }
   busy.value = true
@@ -1092,9 +1121,9 @@ onMounted(async () => {
   pairScanMap.value = scan.summaries
   bestSetupId.value = scan.bestPresetId
 
-  if (!urlParams) {
+  if (!urlParams && !userSelectedPair) {
     const bestPreset = CURATED_PAIR_PRESETS.find((pr) => pr.id === scan.bestPresetId) || CURATED_PAIR_PRESETS[0]
-    await selectPreset(bestPreset)
+    await selectPreset(bestPreset, null, false)
   }
   if (isUnmounted) return
 

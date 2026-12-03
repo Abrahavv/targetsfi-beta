@@ -63,7 +63,7 @@ pub fn compute_pair_analytics(
             hurst: 0.50,
             half_life_hours: 24.0,
             is_mean_reverting: false,
-            regime_label: "Datos Insuficientes".to_string(),
+            regime_label: "Insufficient Data".to_string(),
             rel_change_pct: 0.0,
             signal_state: "WAIT_NEUTRAL".to_string(),
             recommended_invert: None,
@@ -192,11 +192,11 @@ pub fn compute_pair_analytics(
     // Strict Medallion Mean-Reversion Gate: H < 0.50, negative OU drift, HL <= 30h
     let is_mean_reverting = hurst < 0.50 && kappa < 0.0 && half_life_hours <= 30.0;
     let regime_label = if hurst < 0.44 && half_life_hours <= 18.0 && kappa < 0.0 {
-        "Reversión Fuerte (OU)"
+        "Strong Mean Reversion (OU)"
     } else if is_mean_reverting {
-        "Reversión Activa"
+        "Active Mean Reversion"
     } else {
-        "Tendencia (Bloqueado)"
+        "Trending (Blocked)"
     }
     .to_string();
 

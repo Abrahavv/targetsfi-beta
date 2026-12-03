@@ -87,7 +87,9 @@ export async function maybeWrapWithFlight(kitIx, signerAuthority, client = getNa
       builderAuthority: PHOENIX_BUILDER_AUTHORITY,
       builderPdaIndex: 0,
       builderSubaccountIndex: 0,
-      feeBpsOverride: null,
+      feeBpsOverride: Number.isFinite(PHOENIX_FLIGHT_FEE_BPS) && PHOENIX_FLIGHT_FEE_BPS > 0
+        ? BigInt(PHOENIX_FLIGHT_FEE_BPS)
+        : null,
     },
     resolveFeeCollectorTraderAddress: (pdaIndex, subIndex) =>
       client.pda.getTraderAddress({
@@ -96,6 +98,11 @@ export async function maybeWrapWithFlight(kitIx, signerAuthority, client = getNa
         subaccountIndex: subIndex,
       }),
   })
+}
+
+export function calcUsdTickSize(rawTick, baseLotsDecimals = 2) {
+  const dec = Number.isFinite(Number(baseLotsDecimals)) ? Number(baseLotsDecimals) : 2
+  return (Number(rawTick) || 100) * Math.pow(10, dec - 6)
 }
 
 function normalizePhoenixSymbol(symbol) {
@@ -305,16 +312,24 @@ export function createLiveMarketDeltaStream(symbol, onUpdate) {
           } catch {
             // Stream dropped
           }
+          if (!disposed && !attemptAc.signal.aborted) scheduleReconnect()
         })()
       } catch {
         state.wsConnected = false
         onUpdate({ ...state })
+        scheduleReconnect()
       }
     }
 
     connectWs()
+    const cvdDecayTimer = setInterval(() => {
+      if (disposed || ac.signal.aborted) return
+      recomputeCvd()
+      onUpdate({ ...state })
+    }, 10_000)
     ac.signal.addEventListener('abort', () => {
       if (reconnectTimer) clearTimeout(reconnectTimer)
+      clearInterval(cvdDecayTimer)
     })
   }
 
@@ -344,8 +359,8 @@ export function createLiveMboOrderbookStream(symbol, onMboUpdate, rpcUrl = MAINN
 
   function parseAccountBytes(rawBytes, mktSnap) {
     const ob = decodeOrderbook(new Uint8Array(rawBytes))
-    const usdTick = (Number(mktSnap?.tickSize) || 100) / 10_000
     const lotDec = Number(mktSnap?.baseLotsDecimals ?? ob?.header?.baseLotsDecimals ?? 2)
+    const usdTick = calcUsdTickSize(mktSnap?.tickSize, lotDec)
     const lotScale = Math.pow(10, Math.max(0, lotDec))
     const mboOrders = []
 
@@ -676,17 +691,18 @@ export async function fetchTraderRiskState(authorityAddress, subaccountIndex = 0
   const exchMarkets = exchRes.status === 'fulfilled' && Array.isArray(exchRes.value?.markets)
     ? exchRes.value.markets
     : []
-  const mktBySymbol = new Map(exchMarkets.map((m) => [m.symbol, m]))
+  const mktBySymbol = new Map(exchMarkets.map((m) => [String(m.symbol || '').toUpperCase(), m]))
   const posMarginMap = sub?.margin?.positions || {}
 
   let accountNetDeltaUsd = 0
   const openPositions = Array.isArray(sub?.positions)
     ? sub.positions
         .map((p) => {
-          const sym = String(p.symbol || p.marketSymbol || p.assetId || '').toUpperCase()
-          const mktMeta = mktBySymbol.get(sym)
+          const rawSym = String(p.symbol || p.marketSymbol || p.assetId || '')
+          const sym = normalizePhoenixSymbol(rawSym)
+          const mktMeta = mktBySymbol.get(sym.toUpperCase())
           const lotDecimals = Number(mktMeta?.baseLotsDecimals ?? 2)
-          const usdTick = (Number(mktMeta?.tickSize) || 100) / 10_000
+          const usdTick = calcUsdTickSize(mktMeta?.tickSize, lotDecimals)
           const rawUnits = Number(p.basePositionUnits ?? NaN)
           const fallbackUnits = Number(p.basePositionLots ?? p.baseLots ?? p.size ?? 0) / Math.pow(10, lotDecimals)
           const signedUnits = Number.isFinite(rawUnits) ? rawUnits : fallbackUnits
@@ -1004,7 +1020,7 @@ export async function fetchAllPhoenixPerpMarketsWithStats() {
           fundingAprPct: Number(st?.annualized_funding_rate ?? fundingRate1h * 24 * 365) * 100,
           marketCapUsd: st?.market_cap != null ? Number(st.market_cap) : null,
           rawTickSize: rawTick,
-          usdTickSize: rawTick / 10_000,
+          usdTickSize: calcUsdTickSize(rawTick, m.baseLotsDecimals ?? 2),
           baseLotsDecimals: Number(m.baseLotsDecimals ?? 2),
           takerFeeBps: Number(((m.takerFee ?? 0.00035) * 10_000).toFixed(2)),
           makerFeeBps: Number(((m.makerFee ?? 0.00005) * 10_000).toFixed(2)),
@@ -1036,7 +1052,8 @@ export async function buildTargetPerpAtomicTx({
 
   const client = getNativeClient()
   const snap = await getExchangeSnap(client)
-  const mktSnap = snap.markets.find((m) => m.symbol === market.symbol)
+  const targetSymUpper = String(market.symbol || '').toUpperCase()
+  const mktSnap = snap.markets.find((m) => String(m.symbol || '').toUpperCase() === targetSymUpper)
   if (!mktSnap) throw new Error(`Market ${market.symbol} not found on Phoenix`)
 
   const traderAccount = await client.pda.getTraderAddress({
@@ -1112,55 +1129,63 @@ export async function buildTargetPerpAtomicTx({
 
   const wrappedEntryIx = await maybeWrapWithFlight(entryKitIx, cleanAuth, client, snap)
 
-  const tpOrders = plan.tp_levels.map((tp) => ({
-    priceInTicks: BigInt(tp.price_ticks),
-    sizeInBaseLots: BigInt(tp.base_lots),
-    lastValidSlot: null,
-    flags: CondensedOrderFlags.Slide | CondensedOrderFlags.ReduceOnly,
-  }))
-  const tpLadderIx = buildPlaceMultiLimitOrderV2Ix({
-    ...shared,
-    multipleOrderPacket: {
-      bids: isBuy ? [] : tpOrders,
-      asks: isBuy ? tpOrders : [],
-      clientOrderId: nowBig + 1n,
-      scaleSetId: encodeScaleSetTag(((Math.floor(Date.now() / 1000) + 17) % 60) + 1, false),
-    },
-  })
+  const tpOrders = plan.tp_levels
+    .filter((tp) => Number(tp.base_lots) > 0)
+    .map((tp) => ({
+      priceInTicks: BigInt(tp.price_ticks),
+      sizeInBaseLots: BigInt(tp.base_lots),
+      lastValidSlot: null,
+      flags: CondensedOrderFlags.Slide | CondensedOrderFlags.ReduceOnly,
+    }))
+  const tpLadderIx =
+    style === 'fok' && tpOrders.length > 0
+      ? buildPlaceMultiLimitOrderV2Ix({
+          ...shared,
+          multipleOrderPacket: {
+            bids: isBuy ? [] : tpOrders,
+            asks: isBuy ? tpOrders : [],
+            clientOrderId: nowBig + 1n,
+            scaleSetId: encodeScaleSetTag(((Math.floor(Date.now() / 1000) + 17) % 60) + 1, false),
+          },
+        })
+      : null
 
-  const slCondIx = await client.ixs.buildPlacePositionConditionalOrder({
-    authority: cleanAuth,
-    symbol: market.symbol,
-    traderPdaIndex: 0,
-    traderSubaccountIndex: subaccountIndex,
-    ...(isBuy
-      ? {
-          lessTriggerOrder: {
-            triggerDirection: Direction.LessThan,
-            tradeSide: closeSide,
-            orderKind: StopLossOrderKind.Market,
-            triggerPrice: BigInt(plan.sl_ticks),
-            executionPrice: null,
-          },
-        }
-      : {
-          greaterTriggerOrder: {
-            triggerDirection: Direction.GreaterThan,
-            tradeSide: closeSide,
-            orderKind: StopLossOrderKind.Market,
-            triggerPrice: BigInt(plan.sl_ticks),
-            executionPrice: null,
-          },
-        }),
-    sizePercent: 100,
-  })
+  const slCondIx =
+    style === 'fok'
+      ? await client.ixs.buildPlacePositionConditionalOrder({
+          authority: cleanAuth,
+          symbol: mktSnap.symbol,
+          traderPdaIndex: 0,
+          traderSubaccountIndex: subaccountIndex,
+          ...(isBuy
+            ? {
+                lessTriggerOrder: {
+                  triggerDirection: Direction.LessThan,
+                  tradeSide: closeSide,
+                  orderKind: StopLossOrderKind.IOC,
+                  triggerPrice: BigInt(plan.sl_ticks),
+                  executionPrice: null,
+                },
+              }
+            : {
+                greaterTriggerOrder: {
+                  triggerDirection: Direction.GreaterThan,
+                  tradeSide: closeSide,
+                  orderKind: StopLossOrderKind.IOC,
+                  triggerPrice: BigInt(plan.sl_ticks),
+                  executionPrice: null,
+                },
+              }),
+          sizePercent: 100,
+        })
+      : null
 
   const ixs = [
     ComputeBudgetProgram.setComputeUnitLimit({ units: 360_000 }),
     ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 15_000 }),
   ]
 
-  if (!condInfo) {
+  if (style === 'fok' && !condInfo) {
     ixs.push(
       kitToWeb3Instruction(
         buildCreateConditionalOrdersAccountIx({
@@ -1181,7 +1206,7 @@ export async function buildTargetPerpAtomicTx({
     data: new TextEncoder().encode(
       JSON.stringify({
         app: 'TargetsFi:TargetsPerp:v1',
-        sym: market.symbol,
+        sym: mktSnap.symbol,
         side: plan.side,
         targetUsd: Number(plan.net_target_pnl_usd.toFixed(2)),
         riskUsd: Number(plan.max_risk_usd.toFixed(2)),
@@ -1189,24 +1214,32 @@ export async function buildTargetPerpAtomicTx({
     ),
   })
 
-  ixs.push(
-    kitToWeb3Instruction(wrappedEntryIx),
-    kitToWeb3Instruction(tpLadderIx),
-    kitToWeb3Instruction(slCondIx),
-    memoIx,
-  )
+  ixs.push(kitToWeb3Instruction(wrappedEntryIx))
+  if (tpLadderIx) ixs.push(kitToWeb3Instruction(tpLadderIx))
+  if (slCondIx) ixs.push(kitToWeb3Instruction(slCondIx))
+  ixs.push(memoIx)
 
   const { blockhash, lastValidBlockHeight } = await conn.getLatestBlockhash('confirmed')
-  const msg = new TransactionMessage({
+  let msg = new TransactionMessage({
     payerKey: authPk,
     recentBlockhash: blockhash,
     instructions: ixs,
   }).compileToV0Message()
 
-  const tx = new VersionedTransaction(msg)
-  const wireBytes = tx.serialize().byteLength
+  let tx = new VersionedTransaction(msg)
+  let wireBytes = tx.serialize().byteLength
+  if (wireBytes > 1232 && ixs[ixs.length - 1] === memoIx) {
+    ixs.pop()
+    msg = new TransactionMessage({
+      payerKey: authPk,
+      recentBlockhash: blockhash,
+      instructions: ixs,
+    }).compileToV0Message()
+    tx = new VersionedTransaction(msg)
+    wireBytes = tx.serialize().byteLength
+  }
   if (wireBytes > 1232) {
-    throw new Error(`Tx excede MTU Solana (${wireBytes}/1232 bytes)`)
+    throw new Error(`Tx exceeds Solana MTU (${wireBytes}/1232 bytes)`)
   }
 
   return {
@@ -1215,7 +1248,7 @@ export async function buildTargetPerpAtomicTx({
     lastValidBlockHeight,
     ixCount: ixs.length,
     wireBytes,
-    flightWrapped: isFlightBuilderConfigured() && cleanAuth !== PHOENIX_BUILDER_AUTHORITY,
+    flightWrapped: wrappedEntryIx !== entryKitIx,
   }
 }
 
@@ -1234,7 +1267,8 @@ export async function buildSingleReduceOnlyCloseTx({
 
   const client = getNativeClient()
   const snap = await getExchangeSnap(client)
-  const mktSnap = snap.markets.find((m) => m.symbol === symbol)
+  const cleanSym = normalizePhoenixSymbol(symbol)
+  const mktSnap = snap.markets.find((m) => String(m.symbol || '').toUpperCase() === cleanSym.toUpperCase())
   if (!mktSnap) throw new Error(`Market ${symbol} not found`)
 
   const traderAccount = await client.pda.getTraderAddress({

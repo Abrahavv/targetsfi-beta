@@ -195,10 +195,10 @@ pub fn compute_synthetic_pair_plan(
     allow_override: bool,
 ) -> PairPlanResult {
     if market_a.symbol == market_b.symbol {
-        return empty_pair_plan("Par inválido.", 0.0);
+        return empty_pair_plan("Invalid pair.", 0.0);
     }
     if !margin_usd.is_finite() || !ols_beta.is_finite() || !max_impact_bps.is_finite() {
-        return empty_pair_plan("Parámetros numéricos inválidos.", 0.0);
+        return empty_pair_plan("Invalid numeric parameters.", 0.0);
     }
 
     let clean_margin = margin_usd.clamp(25.0, 10_000_000.0);
@@ -222,7 +222,7 @@ pub fn compute_synthetic_pair_plan(
     let top_px_a = asks_a.first().map(|l| l.price).unwrap_or(0.0);
     let top_px_b = bids_b.first().map(|l| l.price).unwrap_or(0.0);
     if !top_px_a.is_finite() || !top_px_b.is_finite() || top_px_a <= 0.0 || top_px_b <= 0.0 {
-        return empty_pair_plan("Libro L2 vacío.", 0.0);
+        return empty_pair_plan("L2 orderbook is empty.", 0.0);
     }
 
     let scale_a = 10_f64.powi(market_a.base_lots_decimals.min(9) as i32);
@@ -239,7 +239,7 @@ pub fn compute_synthetic_pair_plan(
 
     let is_fok = style == ExecutionStyle::Fok;
     if is_fok && (min_cov < 99.9 || combined_impact > max_impact_bps.max(5.0)) {
-        return empty_pair_plan("Liquidez/VWAP fuera de límite FOK.", combined_impact);
+        return empty_pair_plan("Liquidity / VWAP exceeds FOK impact limit.", combined_impact);
     }
 
     let entry_px_a = snap_usd_to_tick(if is_fok { vwap_a.vwap_px } else { top_px_a }, market_a.usd_tick_size);
@@ -281,16 +281,16 @@ pub fn compute_synthetic_pair_plan(
         let t_stop = (2.0 * st.half_life_hours).clamp(2.0, 48.0);
 
         if !st.is_mean_reverting {
-            (rev_bps, sl_bps, t_stop, false, Some(format!("Régimen en tendencia (H={:.2} >= 0.50). Esperar reversión.", st.hurst)))
+            (rev_bps, sl_bps, t_stop, false, Some(format!("Trending regime (H={:.2} >= 0.50). Wait for mean reversion.", st.hurst)))
         } else if st.z_score.abs() < 1.5 {
-            (rev_bps, sl_bps, t_stop, false, Some(format!("Spread en equilibrio (Z={:+.2}σ, requiere |Z| >= 1.5σ).", st.z_score)))
+            (rev_bps, sl_bps, t_stop, false, Some(format!("Spread in equilibrium (Z={:+.2}σ, requires |Z| >= 1.5σ).", st.z_score)))
         } else if !dir_aligned {
-            (rev_bps, sl_bps, t_stop, false, Some(format!("Dirección invertida contra la señal estadística (Z={:+.2}σ).", st.z_score)))
+            (rev_bps, sl_bps, t_stop, false, Some(format!("Direction inverted against statistical signal (Z={:+.2}σ).", st.z_score)))
         } else {
             (rev_bps, sl_bps, t_stop, true, None)
         }
     } else {
-        (120.0, 150.0, 24.0, true, None)
+        (0.0, 240.0, 24.0, false, Some("Pair analytics unavailable (syncing cointegration data).".to_string()))
     };
 
     // Each leg captures ~half of total log-spread convergence
@@ -318,7 +318,7 @@ pub fn compute_synthetic_pair_plan(
         gate_reason
     } else if !cost_ok {
         Some(format!(
-            "Edge neto insuficiente ({:.1} bps) tras comisiones + impacto VWAP.",
+            "Insufficient net edge ({:.1} bps) after fees + VWAP impact.",
             net_edge_bps
         ))
     } else {
@@ -568,7 +568,7 @@ pub fn compute_target_perp_order_plan(
         return empty_target_perp_plan(
             &market.symbol,
             side,
-            "Parámetros de equity, target y riesgo deben ser finitos y > 0.",
+            "Equity, target, and risk parameters must be finite and > 0.",
             0.0,
             0.0,
         );
@@ -578,7 +578,7 @@ pub fn compute_target_perp_order_plan(
         return empty_target_perp_plan(
             &market.symbol,
             side,
-            "Daily Drawdown Lock activo: límite de pérdida diaria alcanzado.",
+            "Daily Drawdown Lock active: daily loss limit reached.",
             0.0,
             0.0,
         );
@@ -588,7 +588,7 @@ pub fn compute_target_perp_order_plan(
         return empty_target_perp_plan(
             &market.symbol,
             side,
-            "Meta diaria alcanzada: protección de capital activa.",
+            "Daily goal reached: capital protection active.",
             0.0,
             0.0,
         );
@@ -604,7 +604,7 @@ pub fn compute_target_perp_order_plan(
         return empty_target_perp_plan(
             &market.symbol,
             side,
-            "Presupuesto de riesgo diario agotado (< $0.05).",
+            "Daily risk budget exhausted (< $0.05).",
             0.0,
             0.0,
         );
@@ -628,7 +628,7 @@ pub fn compute_target_perp_order_plan(
     };
 
     if !ref_px.is_finite() || ref_px <= 0.0 {
-        return empty_target_perp_plan(&market.symbol, side, "Libro L2 de Phoenix vacío.", 0.0, 0.0);
+        return empty_target_perp_plan(&market.symbol, side, "Phoenix L2 orderbook is empty.", 0.0, 0.0);
     }
 
     let lev_cap = leverage_cap.clamp(1, market.max_leverage.max(1));
@@ -650,7 +650,7 @@ pub fn compute_target_perp_order_plan(
         return empty_target_perp_plan(
             &market.symbol,
             side,
-            "Liquidez L2 / Impacto VWAP insuficiente para FOK.",
+            "Insufficient L2 liquidity / VWAP impact exceeds FOK limit.",
             vwap.impact_bps,
             vwap.coverage_pct,
         );
@@ -661,7 +661,7 @@ pub fn compute_target_perp_order_plan(
         market.usd_tick_size,
     );
     if entry_px <= 0.0 {
-        return empty_target_perp_plan(&market.symbol, side, "Precio de entrada inválido.", 0.0, 0.0);
+        return empty_target_perp_plan(&market.symbol, side, "Invalid entry price.", 0.0, 0.0);
     }
 
     let notional_usd = total_units * entry_px;
@@ -674,8 +674,8 @@ pub fn compute_target_perp_order_plan(
         market.maker_fee_bps.max(0.0)
     };
     let exit_fee_bps = market.maker_fee_bps.max(0.0);
-    let safe_flight = flight_fee_bps.max(0.0);
-    let total_fee_bps = entry_fee_bps + exit_fee_bps + (safe_flight * 2.0);
+    let safe_flight = if is_fok { flight_fee_bps.max(0.0) } else { 0.0 };
+    let total_fee_bps = entry_fee_bps + exit_fee_bps + safe_flight;
     let est_fees_usd = notional_usd * (total_fee_bps / 10_000.0);
 
     // Ensure SL triggers strictly before maintenance liquidation
@@ -781,12 +781,12 @@ pub fn compute_target_perp_order_plan(
         gate_reason: if net_target_pnl_usd > 0.0 {
             None
         } else {
-            Some("El target neto no supera comisiones estimadas.".to_string())
+            Some("Net target does not exceed estimated fees.".to_string())
         },
         error: if net_target_pnl_usd > 0.0 {
             None
         } else {
-            Some("El target neto no supera comisiones estimadas.".to_string())
+            Some("Net target does not exceed estimated fees.".to_string())
         },
         symbol: market.symbol.clone(),
         side,

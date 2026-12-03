@@ -319,7 +319,7 @@
             :equity-usd="effectiveEquityUsd"
             :dom-limit-price="domLimitPrice"
             :order-plan="orderPlan"
-            :open-positions="traderState?.openPositions || []"
+            :open-positions="activeMarketPositions"
             @change-symbol="selectedSymbol = $event"
             @drag-order-level="onDragOrderLevel"
             @apply-rr-box="onApplyRrBox"
@@ -355,12 +355,12 @@
                   {{ deltaBiasLabel }}
                 </span>
                 <button
-                  v-if="bottomTab === 'positions' && traderState?.openOrders?.length"
+                  v-if="bottomTab === 'positions' && activeMarketOpenOrders.length"
                   @click="cancelAllMarketOrders"
                   :disabled="busy"
                   class="px-2 py-0.5 rounded bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-rose-300 font-sans text-[11px] font-semibold disabled:opacity-45"
                 >
-                  Cancel Orders ({{ traderState.openOrders.length }})
+                  Cancel Orders ({{ activeMarketOpenOrders.length }})
                 </button>
                 <button
                   v-if="bottomTab === 'positions'"
@@ -433,7 +433,7 @@
                         Day {{ row.day }}
                       </span>
                       <span v-if="row.day < goals.currentSessionDay" class="text-emerald-400 text-[9px]">OK</span>
-                      <span v-else-if="row.day === goals.currentSessionDay" class="px-1 rounded bg-emerald-400 text-[#090B0F] font-bold text-[9px]">HOY</span>
+                      <span v-else-if="row.day === goals.currentSessionDay" class="px-1 rounded bg-emerald-400 text-[#090B0F] font-bold text-[9px]">TODAY</span>
                     </div>
                     <div class="text-xs font-bold text-emerald-300">+${{ row.target_usd.toFixed(2) }}</div>
                     <div class="text-[10px] text-zinc-500">Eq ${{ row.end_equity.toFixed(0) }}</div>
@@ -465,11 +465,11 @@
 
                 <div class="space-y-1 text-[11px] font-mono tabular-nums">
                   <div class="flex justify-between text-[10px] text-zinc-500">
-                    <span>Cinta Taker en Vivo ({{ selectedSymbol }})</span>
+                    <span>Live Taker Tape ({{ selectedSymbol }})</span>
                     <span>Notional</span>
                   </div>
                   <div v-if="streamState.recentFills.length === 0" class="py-6 text-center text-zinc-500 font-sans">
-                    Conectando cinta de fills...
+                    Connecting fill tape...
                   </div>
                   <div
                     v-for="(f, i) in streamState.recentFills.slice(0, 8)"
@@ -702,10 +702,7 @@ import PhoenixOrderflowChart from './PhoenixOrderflowChart.vue'
 import { useProtocolStore } from '../stores/protocol.js'
 import { ensureWasmLoaded, getWasmSync } from '../core/rust/targetsfiBridge.js'
 import { signAndSendDevnetTransaction } from '../core/domain/SolanaWalletService.js'
-import {
-  FALLBACK_MARKETS,
-  simulateMainnetTransaction,
-} from '../core/phoenix/PhoenixPairEngine.js'
+import { FALLBACK_MARKETS } from '../core/phoenix/PhoenixPairEngine.js'
 import {
   MAINNET_RPC_URL,
   PHOENIX_FLIGHT_FEE_BPS,
@@ -715,6 +712,7 @@ import {
   createLiveMarketDeltaStream,
   fetchAllPhoenixPerpMarketsWithStats,
   isFlightBuilderConfigured,
+  simulatePhoenixTx,
 } from '../core/phoenix/PhoenixNativeService.js'
 
 const GOALS_STORAGE_KEY = 'tfx_targets_perp_goals_v1'
@@ -882,13 +880,14 @@ const filteredPickerMarkets = computed(() => {
 const activeMarket = computed(() => {
   const key = normalizeSymKey(selectedSymbol.value)
   const m = markets.value.find((x) => normalizeSymKey(x.symbol) === key) || markets.value[0] || FALLBACK_MARKETS[0]
+  const numOr = (v, fb) => (v !== null && v !== undefined && Number.isFinite(Number(v)) ? Number(v) : fb)
   return {
     symbol: m.symbol,
-    usd_tick_size: Number(m.usdTickSize) || 0.01,
-    base_lots_decimals: Number(m.baseLotsDecimals) || 2,
-    taker_fee_bps: Number(m.takerFeeBps) || 3.5,
-    maker_fee_bps: Number(m.makerFeeBps) || 0.5,
-    max_leverage: Number(m.maxLeverage) || 20,
+    usd_tick_size: numOr(m.usdTickSize, 0.01),
+    base_lots_decimals: numOr(m.baseLotsDecimals, 2),
+    taker_fee_bps: numOr(m.takerFeeBps, 3.5),
+    maker_fee_bps: numOr(m.makerFeeBps, 0.5),
+    max_leverage: numOr(m.maxLeverage, 20),
     priceUsd: Number(m.priceUsd) || 0,
     indexPrice: Number(m.indexPrice) || 0,
     change24hUsd: Number(m.change24hUsd) || 0,
@@ -898,6 +897,16 @@ const activeMarket = computed(() => {
     fundingRate1h: Number(m.fundingRate1h) || 0,
     marketCapUsd: Number(m.marketCapUsd) || 0,
   }
+})
+
+const activeMarketPositions = computed(() => {
+  const key = normalizeSymKey(selectedSymbol.value)
+  return (traderState.value?.openPositions || []).filter((p) => normalizeSymKey(p.symbol) === key)
+})
+
+const activeMarketOpenOrders = computed(() => {
+  const key = normalizeSymKey(selectedSymbol.value)
+  return (traderState.value?.openOrders || []).filter((o) => normalizeSymKey(o.symbol) === key)
 })
 
 const maxMarketLeverage = computed(() => Math.max(1, Math.floor(Number(activeMarket.value.max_leverage) || 20)))
@@ -1156,11 +1165,11 @@ async function simulateRpc() {
       subaccountIndex: 0,
       style: execStyle.value,
     })
-    const sim = await simulateMainnetTransaction(built.transaction, mainnetConn)
+    const sim = await simulatePhoenixTx(built.transaction, MAINNET_RPC_URL)
     if (sim.ok) {
       statusMsg.value = { kind: 'ok', text: `Simulation OK (${built.ixCount} Ixs · ${sim.unitsConsumed || 0} CU)` }
     } else {
-      statusMsg.value = { kind: 'error', text: `RPC Simulation: ${JSON.stringify(sim.err)}` }
+      statusMsg.value = { kind: 'error', text: sim.reason || 'RPC simulation failed' }
     }
   } catch (err) {
     statusMsg.value = { kind: 'error', text: err?.message || 'Failed to simulate on RPC' }
@@ -1172,7 +1181,7 @@ async function simulateRpc() {
 async function executeOrder() {
   if (!orderPlan.value?.valid) return
   statusMsg.value = null
-  if (!protocolStore.walletAddress) {
+  if (!protocolStore.walletAddress || protocolStore.walletMode !== 'connected') {
     protocolStore.openWalletModal()
     return
   }
@@ -1201,7 +1210,10 @@ async function executeOrder() {
 }
 
 async function cancelAllMarketOrders() {
-  if (!protocolStore.walletAddress) return
+  if (!protocolStore.walletAddress || protocolStore.walletMode !== 'connected') {
+    protocolStore.openWalletModal()
+    return
+  }
   busy.value = true
   statusMsg.value = null
   try {
@@ -1226,7 +1238,10 @@ async function cancelAllMarketOrders() {
 }
 
 async function closeSinglePosition(pos) {
-  if (!protocolStore.walletAddress) return
+  if (!protocolStore.walletAddress || protocolStore.walletMode !== 'connected') {
+    protocolStore.openWalletModal()
+    return
+  }
   busy.value = true
   statusMsg.value = null
   try {
@@ -1256,7 +1271,8 @@ function onDragOrderLevel({ kind, price }) {
   if (kind === 'sl' && (isLong ? price >= entry : price <= entry)) return
   if (kind === 'tp' && (isLong ? price <= entry : price >= entry)) return
   const usdDiff = Math.max(0.1, Math.abs(price - entry) * units)
-  const pct = Math.min(100, Math.max(0.05, Number(((usdDiff / effectiveEquityUsd.value) * 100).toFixed(2))))
+  const maxPct = kind === 'sl' ? 25 : 50
+  const pct = Math.min(maxPct, Math.max(0.05, Number(((usdDiff / effectiveEquityUsd.value) * 100).toFixed(2))))
   if (kind === 'sl') {
     slCapitalPct.value = pct
   } else if (kind === 'tp') {
@@ -1289,15 +1305,18 @@ function onDomPriceClick({ price, side }) {
 }
 
 function applyRouteQuery() {
-  const qSym = String(route.query?.sym || '').toUpperCase()
-  if (qSym && markets.value.some((m) => m.symbol === qSym)) selectedSymbol.value = qSym
+  const qSym = normalizeSymKey(route.query?.sym || '')
+  const matched = qSym ? markets.value.find((m) => normalizeSymKey(m.symbol) === qSym) : null
+  if (matched) selectedSymbol.value = matched.symbol
   if (route.query?.side === 'sell' || route.query?.side === 'short') tradeSide.value = 'sell'
   else if (route.query?.side === 'buy' || route.query?.side === 'long') tradeSide.value = 'buy'
-  if (Number(route.query?.risk) > 0) {
-    slCapitalPct.value = Math.max(0.05, Number(((Number(route.query.risk) / Math.max(1, effectiveEquityUsd.value)) * 100).toFixed(2)))
-  }
-  if (Number(route.query?.tpUsd) > 0) {
-    tpCapitalPct.value = Math.max(0.05, Number(((Number(route.query.tpUsd) / Math.max(1, effectiveEquityUsd.value)) * 100).toFixed(2)))
+  if (effectiveEquityUsd.value > 0) {
+    if (Number(route.query?.risk) > 0) {
+      slCapitalPct.value = Math.min(25, Math.max(0.05, Number(((Number(route.query.risk) / effectiveEquityUsd.value) * 100).toFixed(2))))
+    }
+    if (Number(route.query?.tpUsd) > 0) {
+      tpCapitalPct.value = Math.min(50, Math.max(0.05, Number(((Number(route.query.tpUsd) / effectiveEquityUsd.value) * 100).toFixed(2))))
+    }
   }
 }
 
@@ -1352,7 +1371,9 @@ onMounted(async () => {
     slCapitalPct.value = Number((rate * 0.67).toFixed(2))
   }
   applyRouteQuery()
-  startSymbolStream(selectedSymbol.value)
+  if (normalizeSymKey(streamState.value.symbol) !== normalizeSymKey(selectedSymbol.value)) {
+    startSymbolStream(selectedSymbol.value)
+  }
   traderPoll = setInterval(refreshTrader, 15_000)
   statsPoll = setInterval(loadMarketsWithStats, 30_000)
 })

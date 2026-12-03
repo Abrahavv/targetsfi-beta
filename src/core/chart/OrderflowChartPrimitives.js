@@ -149,8 +149,7 @@ export function loadSavedIndicators() {
     const raw = localStorage.getItem(indicatorsStorageKey())
     const parsed = raw ? JSON.parse(raw) : null
     if (Array.isArray(parsed)) {
-      return parsed.map((s) => {
-        if (!s) return s
+      return parsed.filter(Boolean).map((s) => {
         if (s.kind === 'ema' && (s.id === 'ema_9' || s.period === 9)) {
           return { ...s, id: 'ema_8', period: 8 }
         }
@@ -328,7 +327,7 @@ export function hitTestDrawing(d, px, py, toX, toY, plotRight) {
   } else if (d.type === 'ray') {
     const dx = x2 - x1
     const dy = y2 - y1
-    const scale = Math.abs(dx) > 1e-3 ? Math.max(1, (plotRight - x1) / dx) : 1
+    const scale = Math.abs(dx) > 1e-3 ? Math.max(1, ((dx > 0 ? plotRight : 0) - x1) / dx) : 1
     if (distToSegment(px, py, x1, y1, x1 + dx * scale, y1 + dy * scale) <= thresh) {
       return { id: d.id, handle: 'body' }
     }

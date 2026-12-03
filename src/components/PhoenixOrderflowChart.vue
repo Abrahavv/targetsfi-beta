@@ -28,7 +28,7 @@
             @click="showHvnWalls = !showHvnWalls"
             class="px-2 py-1 rounded-lg border text-[11px] font-semibold transition-colors"
             :class="showHvnWalls ? 'bg-amber-500/15 border-amber-400/45 text-amber-200' : 'bg-[#090B0F] border-white/[0.08] text-zinc-400 hover:text-white'"
-            title="Muros estructurales HVN + Composite Volume/Delta Profile (POC, VAH, VAL)"
+            title="HVN structural walls + Composite Volume/Delta Profile (POC, VAH, VAL)"
           >
             HVN
           </button>
@@ -189,19 +189,19 @@
         <button
           @click="resetView"
           class="px-2 py-1 rounded-lg bg-[#090B0F] border border-white/[0.08] text-[11px] text-zinc-400 hover:text-white"
-          title="Restablecer zoom y auto-escala"
+          title="Reset zoom & auto-scale"
         >
           Auto
         </button>
         <button
           @click="toggleFullscreen"
           class="px-2 py-1 rounded-lg bg-[#090B0F] border border-white/[0.08] text-[11px] text-zinc-400 hover:text-white flex items-center gap-1"
-          title="Pantalla completa"
+          title="Fullscreen"
         >
           <svg v-if="!isFullscreen" class="w-3.5 h-3.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6">
             <path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10" stroke-linecap="round" stroke-linejoin="round" />
           </svg>
-          <span v-else>Salir</span>
+          <span v-else>Exit</span>
         </button>
       </div>
     </div>
@@ -1191,7 +1191,6 @@ function onMouseDown(ev) {
       const hit = hitTestDrawing(d, x, y, m.tsToX, m.priceToY, m.plotRight)
       if (hit) {
         selectedDrawingId.value = d.id
-        pushUndoSnapshot()
         dragState.value = {
           kind: 'editDrawing',
           id: d.id,
@@ -1199,6 +1198,7 @@ function onMouseDown(ev) {
           startTs: m.xToTs(x),
           startPrice: m.yToPrice(y),
           orig: JSON.parse(JSON.stringify(d)),
+          undoSaved: false,
         }
         scheduleDraw()
         return
@@ -1249,7 +1249,7 @@ function onMouseMove(ev) {
     }
   } else if (dragState.value.kind === 'yscale') {
     const dy = dragState.value.startY - y
-    yScaleFactor.value = Math.max(0.35, Math.min(3.5, dragState.value.startFactor * (1 - dy * 0.004)))
+    yScaleFactor.value = Math.max(0.35, Math.min(3.5, dragState.value.startFactor * (1 + dy * 0.004)))
   } else if (dragState.value.kind === 'orderline') {
     emit('drag-order-level', { kind: dragState.value.lineKind, price: Math.max(1e-6, m.yToPrice(y)) })
   } else if (dragState.value.kind === 'create' && draftDrawing.value) {
@@ -1264,6 +1264,10 @@ function onMouseMove(ev) {
       draftDrawing.value = { ...draftDrawing.value, p2: nextPt }
     }
   } else if (dragState.value.kind === 'editDrawing') {
+    if (!dragState.value.undoSaved) {
+      pushUndoSnapshot()
+      dragState.value.undoSaved = true
+    }
     const curTs = m.xToTs(x)
     const curPx = m.yToPrice(y)
     const dTs = curTs - dragState.value.startTs
@@ -1275,9 +1279,15 @@ function onMouseMove(ev) {
     } else if (dragState.value.handle === 'p2') {
       updated.p2 = getSnappedPoint(x, y)
     } else if (dragState.value.handle === 'tp') {
-      updated.tpPrice = Math.max(1e-6, curPx)
+      const nextTp = Math.max(1e-6, curPx)
+      if (updated.type === 'long_rr' && nextTp > updated.p1.price) updated.tpPrice = nextTp
+      else if (updated.type === 'short_rr' && nextTp < updated.p1.price) updated.tpPrice = nextTp
+      else if (updated.type !== 'long_rr' && updated.type !== 'short_rr') updated.tpPrice = nextTp
     } else if (dragState.value.handle === 'sl') {
-      updated.slPrice = Math.max(1e-6, curPx)
+      const nextSl = Math.max(1e-6, curPx)
+      if (updated.type === 'long_rr' && nextSl < updated.p1.price) updated.slPrice = nextSl
+      else if (updated.type === 'short_rr' && nextSl > updated.p1.price) updated.slPrice = nextSl
+      else if (updated.type !== 'long_rr' && updated.type !== 'short_rr') updated.slPrice = nextSl
     } else {
       updated.p1.ts += dTs
       updated.p1.price += dPx
@@ -1381,7 +1391,7 @@ function updateHoverTooltip(x, y, m) {
       y,
       tone: isAsk ? 'text-[#ff3232]' : 'text-[#2ee89c]',
       title: `${isAsk ? 'ASK LIQUIDITY' : 'BID LIQUIDITY'} $${formatChartPrice(px)} (${distPct >= 0 ? '+' : ''}${distPct.toFixed(2)}%)`,
-      detail: `Nivel $${formatCompactUsd(localUsd)} · Acum. $${formatCompactUsd(cumUsd)}`,
+      detail: `Level $${formatCompactUsd(localUsd)} · Cum. $${formatCompactUsd(cumUsd)}`,
     }
     return
   }
@@ -1435,10 +1445,20 @@ function startMboForSymbol(sym) {
     mboOrders: [],
     liveOnChain: false,
   }
+  if (!showDom.value && !showHeavyAbsorption.value) return
   stopMboStream = createLiveMboOrderbookStream(sym, (upd) => {
     mboState.value = upd
   })
 }
+
+watch([showDom, showHeavyAbsorption], ([dom, abs]) => {
+  if ((dom || abs) && !stopMboStream) {
+    startMboForSymbol(props.symbol)
+  } else if (!dom && !abs && stopMboStream) {
+    stopMboStream()
+    stopMboStream = null
+  }
+})
 
 let candleLoadSeq = 0
 
@@ -1453,19 +1473,19 @@ async function loadCandlesAndStream() {
   loadingCandles.value = true
   try {
     const bars = await fetchPhoenixCandles(reqSym, reqTf, 300)
-    if (seq !== candleLoadSeq) return
+    if (isChartUnmounted || seq !== candleLoadSeq) return
     candles.value = bars
     resetView()
   } catch {
-    if (seq !== candleLoadSeq) return
+    if (isChartUnmounted || seq !== candleLoadSeq) return
     candles.value = []
   } finally {
     if (seq === candleLoadSeq) loadingCandles.value = false
   }
 
-  if (seq !== candleLoadSeq) return
+  if (isChartUnmounted || seq !== candleLoadSeq) return
   stopCandleWs = createPhoenixCandleStream(reqSym, reqTf, (bar, isWeekly) => {
-    if (seq !== candleLoadSeq) return
+    if (isChartUnmounted || seq !== candleLoadSeq) return
     const arr = candles.value
     if (!arr.length) {
       candles.value = [bar]
@@ -1605,6 +1625,7 @@ onMounted(async () => {
 
 onUnmounted(() => {
   isChartUnmounted = true
+  candleLoadSeq += 1
   window.removeEventListener('mouseup', onMouseUp)
   window.removeEventListener('keydown', onKeyDown)
   document.removeEventListener('mousedown', onDocClick)

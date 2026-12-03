@@ -6,6 +6,8 @@ import {
   PHOENIX_FLIGHT_FEE_BPS,
   buildPhoenixDepositTx,
   buildPhoenixWithdrawTx,
+  buildTargetPerpAtomicTx,
+  calcUsdTickSize,
   fetchWalletUsdcBalance,
   isFlightBuilderConfigured,
 } from '../src/core/phoenix/PhoenixNativeService.js'
@@ -103,6 +105,45 @@ test('PhoenixNativeService: Flight builder authority is configured and fetchWall
   const bal = await fetchWalletUsdcBalance('332xM3WW4ekckVhgLpRExdxoLw9byXgLtN8LNZVV4Uxt')
   assert.equal(typeof bal, 'number')
   assert.ok(Number.isFinite(bal) && bal >= 0)
+})
+
+test('PhoenixNativeService: calcUsdTickSize scales by baseLotsDecimals and buildTargetPerpAtomicTx filters 0-lot TPs', async () => {
+  assert.equal(calcUsdTickSize(1000, 4), 10)
+  assert.equal(calcUsdTickSize(100, 3), 0.1)
+  assert.equal(calcUsdTickSize(100, 2), 0.01)
+  assert.equal(calcUsdTickSize(10, 2), 0.001)
+
+  const planWithZeroTp = {
+    valid: true,
+    side: 'buy',
+    total_base_lots: 2,
+    entry_ticks: 7000,
+    fok_limit_ticks: 7010,
+    sl_ticks: 6800,
+    net_target_pnl_usd: 5,
+    max_risk_usd: 3,
+    tp_levels: [
+      { price_ticks: 7100, base_lots: 0 },
+      { price_ticks: 7200, base_lots: 2 },
+    ],
+  }
+  const fokTx = await buildTargetPerpAtomicTx({
+    authority: SAMPLE_WALLET,
+    market: { symbol: 'SOL' },
+    plan: planWithZeroTp,
+    style: 'fok',
+  })
+  assert.ok(fokTx.transaction)
+  assert.ok(fokTx.wireBytes <= 1232)
+
+  const makerTx = await buildTargetPerpAtomicTx({
+    authority: SAMPLE_WALLET,
+    market: { symbol: 'SOL' },
+    plan: planWithZeroTp,
+    style: 'maker',
+  })
+  assert.ok(makerTx.transaction)
+  assert.equal(makerTx.ixCount, 4) // 2 ComputeBudget + 1 Maker Entry + 1 Memo (no premature ReduceOnly/SL)
 })
 
 test('Router: resolves clean English paths without /en/ prefix', () => {

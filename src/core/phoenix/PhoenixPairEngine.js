@@ -41,8 +41,8 @@ export const CURATED_PAIR_PRESETS = [
   { id: 'sol-eth', longSym: 'SOL', shortSym: 'ETH', tag: 'L1 Flippening', thesis: 'Solana vs Ethereum (Neutral to crypto drawdown)' },
   { id: 'btc-gold', longSym: 'BTC', shortSym: 'GOLD', tag: 'Hard Money', thesis: 'Bitcoin vs Physical Gold (Store of value)' },
   { id: 'nvda-qqq', longSym: 'NVDA', shortSym: 'QQQ', tag: 'AI Alpha', thesis: 'Isolated NVIDIA alpha vs Nasdaq 100 drawdown' },
-  { id: 'spcx-tsla', longSym: 'SPCX', shortSym: 'TSLA', tag: 'SpaceX Pre-IPO', thesis: 'SpaceX Pre-IPO vs Tesla (Exclusivo on-chain)' },
-  { id: 'hype-sol', longSym: 'HYPE', shortSym: 'SOL', tag: 'DEX vs L1', thesis: 'Fuerza relativa HYPE contra Solana' },
+  { id: 'spcx-tsla', longSym: 'SPCX', shortSym: 'TSLA', tag: 'SpaceX Pre-IPO', thesis: 'SpaceX Pre-IPO vs Tesla (On-chain exclusive)' },
+  { id: 'hype-sol', longSym: 'HYPE', shortSym: 'SOL', tag: 'DEX vs L1', thesis: 'HYPE relative strength vs Solana' },
 ]
 
 export const CORE_SYMBOLS = ['SOL', 'ETH', 'BTC', 'GOLD', 'NVDA', 'QQQ', 'SPCX', 'TSLA', 'HYPE']
@@ -238,9 +238,9 @@ export function computePairStatisticalAnalytics(candlesA, candlesB, livePxA = nu
   const mapB = new Map()
   const wasmCandlesB = []
   for (const b of candlesB || []) {
-    const t = Math.max(0, Math.trunc(Number(b.time)))
+    const t = Math.trunc(Number(b.time))
     const px = Number(b.markClose ?? b.close)
-    if (Number.isFinite(px) && px > 0) {
+    if (Number.isFinite(t) && t >= 0 && Number.isFinite(px) && px > 0) {
       mapB.set(t, px)
       wasmCandlesB.push({ time: t, close: px })
     }
@@ -249,9 +249,9 @@ export function computePairStatisticalAnalytics(candlesA, candlesB, livePxA = nu
   const aligned = []
   const wasmCandlesA = []
   for (const a of candlesA || []) {
-    const t = Math.max(0, Math.trunc(Number(a.time)))
+    const t = Math.trunc(Number(a.time))
     const pxA = Number(a.markClose ?? a.close)
-    if (Number.isFinite(pxA) && pxA > 0) {
+    if (Number.isFinite(t) && t >= 0 && Number.isFinite(pxA) && pxA > 0) {
       wasmCandlesA.push({ time: t, close: pxA })
       const pxB = mapB.get(t)
       if (pxB) {
@@ -439,9 +439,9 @@ function formatScannerSummary(preset, a, edgeScore) {
     ? `Trending · H=${a.hurst.toFixed(2)}`
     : actionable
       ? recInvert
-        ? `SEÑAL: Long ${preset.shortSym} (${a.z_score >= 0 ? '+' : ''}${a.z_score.toFixed(1)}σ)`
-        : `SEÑAL: Long ${preset.longSym} (${a.z_score >= 0 ? '+' : ''}${a.z_score.toFixed(1)}σ)`
-      : `Esperar · Z ${a.z_score >= 0 ? '+' : ''}${a.z_score.toFixed(1)}σ`
+        ? `SIGNAL: Long ${preset.shortSym} (${a.z_score >= 0 ? '+' : ''}${a.z_score.toFixed(1)}σ)`
+        : `SIGNAL: Long ${preset.longSym} (${a.z_score >= 0 ? '+' : ''}${a.z_score.toFixed(1)}σ)`
+      : `Wait · Z ${a.z_score >= 0 ? '+' : ''}${a.z_score.toFixed(1)}σ`
 
   return {
     zScore: a.z_score,
@@ -487,7 +487,7 @@ export async function scanTop5PairsSnapshot() {
 
   const client = getPhoenixClient()
   const candleEntries = await Promise.allSettled(
-    CORE_SYMBOLS.map(async (sym) => [sym, await client.api.candles().getCandles(sym, { timeframe: '1h', limit: 96 })]),
+    CORE_SYMBOLS.map(async (sym) => [sym, await client.api.candles().getCandles(sym, { timeframe: '1h', limit: 72, enableExternalSource: true })]),
   )
   const candleMap = new Map()
   for (const res of candleEntries) {
@@ -561,28 +561,33 @@ export function computeSyntheticPairPlan({
   }
 
   const wasm = getWasmSync()
-  const rawAsksA = (telemetry?.bookA?.asks || []).map(([price, qty]) => ({ price: Number(price), qty: Number(qty) }))
-  const rawBidsB = (telemetry?.bookB?.bids || []).map(([price, qty]) => ({ price: Number(price), qty: Number(qty) }))
+  const isMaker = executionStyle === 'maker'
+  const rawBookA = isMaker ? (telemetry?.bookA?.bids || []) : (telemetry?.bookA?.asks || [])
+  const rawBookB = isMaker ? (telemetry?.bookB?.asks || []) : (telemetry?.bookB?.bids || [])
+  const rawAsksA = rawBookA.map(([price, qty]) => ({ price: Number(price), qty: Number(qty) }))
+  const rawBidsB = rawBookB.map(([price, qty]) => ({ price: Number(price), qty: Number(qty) }))
   const asksA = rawAsksA.length > 0 ? rawAsksA : [{ price: Number(marketA.priceUsd || 100), qty: 10_000 }]
   const bidsB = rawBidsB.length > 0 ? rawBidsB : [{ price: Number(marketB.priceUsd || 100), qty: 10_000 }]
+
+  const numOr = (v, fb) => (v !== null && v !== undefined && Number.isFinite(Number(v)) ? Number(v) : fb)
 
   if (wasm?.wasm_compute_synthetic_pair_plan) {
     try {
       const specA = {
         symbol: marketA.symbol,
-        usd_tick_size: Number(marketA.usdTickSize) || 0.01,
-        base_lots_decimals: Number(marketA.baseLotsDecimals) || 2,
-        taker_fee_bps: Number(marketA.takerFeeBps) || 3.5,
-        maker_fee_bps: Number(marketA.makerFeeBps) || 0.5,
-        max_leverage: Number(marketA.maxLeverage) || 20,
+        usd_tick_size: numOr(marketA.usdTickSize, 0.01),
+        base_lots_decimals: numOr(marketA.baseLotsDecimals, 2),
+        taker_fee_bps: numOr(marketA.takerFeeBps, 3.5),
+        maker_fee_bps: numOr(marketA.makerFeeBps, 0.5),
+        max_leverage: numOr(marketA.maxLeverage, 20),
       }
       const specB = {
         symbol: marketB.symbol,
-        usd_tick_size: Number(marketB.usdTickSize) || 0.01,
-        base_lots_decimals: Number(marketB.baseLotsDecimals) || 2,
-        taker_fee_bps: Number(marketB.takerFeeBps) || 3.5,
-        maker_fee_bps: Number(marketB.makerFeeBps) || 0.5,
-        max_leverage: Number(marketB.maxLeverage) || 20,
+        usd_tick_size: numOr(marketB.usdTickSize, 0.01),
+        base_lots_decimals: numOr(marketB.baseLotsDecimals, 2),
+        taker_fee_bps: numOr(marketB.takerFeeBps, 3.5),
+        maker_fee_bps: numOr(marketB.makerFeeBps, 0.5),
+        max_leverage: numOr(marketB.maxLeverage, 20),
       }
       const res = wasm.wasm_compute_synthetic_pair_plan(
         specA,
@@ -903,7 +908,7 @@ export async function compileAtomicPairInstructions({
         lessTriggerOrder: {
           triggerDirection: Direction.LessThan,
           tradeSide: Side.Ask,
-          orderKind: StopLossOrderKind.Market,
+          orderKind: StopLossOrderKind.IOC,
           triggerPrice: plan.legA.slTicks,
           executionPrice: null,
         },
@@ -918,7 +923,7 @@ export async function compileAtomicPairInstructions({
         greaterTriggerOrder: {
           triggerDirection: Direction.GreaterThan,
           tradeSide: Side.Bid,
-          orderKind: StopLossOrderKind.Market,
+          orderKind: StopLossOrderKind.IOC,
           triggerPrice: plan.legB.slTicks,
           executionPrice: null,
         },
@@ -926,8 +931,12 @@ export async function compileAtomicPairInstructions({
       })
       : null
 
-    // Atomic FOK entry on both legs + emergency catastrophic margin SLs (no orphan-leg limit TPs!)
-    kitIxs = [fokA, fokB, ...(slA ? [slA] : []), ...(slB ? [slB] : [])]
+    // Wrap only FOK entry instructions with Flight Builder attribution; keep SLs unwrapped for MTU headroom
+    const [wrappedFokA, wrappedFokB] = await Promise.all([
+      maybeWrapWithFlight(fokA, authorityAddress, client, snap),
+      maybeWrapWithFlight(fokB, authorityAddress, client, snap),
+    ])
+    kitIxs = [wrappedFokA, wrappedFokB, ...(slA ? [slA] : []), ...(slB ? [slB] : [])]
   } else {
     const makerA = buildPlaceMultiLimitOrderV2Ix({
       ...sharedBaseA,
@@ -962,11 +971,7 @@ export async function compileAtomicPairInstructions({
     kitIxs = [makerA, makerB]
   }
 
-  // Wrap Phoenix order instructions with official Flight Builder attribution when configured
-  const wrappedKitIxs = await Promise.all(
-    kitIxs.map((ix) => maybeWrapWithFlight(ix, authorityAddress, client, snap)),
-  )
-  const web3Ixs = wrappedKitIxs.map(kitInstructionToWeb3)
+  const web3Ixs = kitIxs.map(kitInstructionToWeb3)
   const probeMsg = new TransactionMessage({
     payerKey: new PublicKey(authorityAddress),
     recentBlockhash: '11111111111111111111111111111111',
@@ -1011,7 +1016,7 @@ export async function buildAtomicPairMainnetTx({
   if (action === 'open' && plan.executionStyle === 'fok') {
     const client = getPhoenixClient()
     const condOrdersAddr = await client.pda.getConditionalOrdersAddress({ traderAccount: compiled.traderAccount })
-    const condInfo = await conn.getAccountInfo(new PublicKey(condOrdersAddr))
+    const condInfo = await conn.getAccountInfo(new PublicKey(condOrdersAddr)).catch(() => null)
     if (!condInfo) {
       extraPreIxs.push(
         kitInstructionToWeb3(
@@ -1179,7 +1184,7 @@ export async function fetchMarketMicrostructure(symbol) {
     const bq = Math.abs(Number(f.baseQty))
     const qq = Number(f.quoteQty)
     if (!(px > 0 && bq > 0)) continue
-    const isBuy = qq < 0
+    const isBuy = Number(f.baseQty) > 0 || qq < 0
     const usd = Math.abs(qq) || px * bq
     if (isBuy) buyVolUsd += usd
     else sellVolUsd += usd
@@ -1242,11 +1247,11 @@ export async function fetchMarketMicrostructure(symbol) {
 
   if (sellVolUsd > buyVolUsd * 1.35 && (topBidWall || obiPct > 12)) {
     absorptionState = 'SELL_ABSORPTION'
-    absorptionLabel = 'Heavy Bid Absorption (Soporte)'
+    absorptionLabel = 'Heavy Bid Absorption (Support)'
     absorptionIntensity = Math.min(100, Math.round((sellVolUsd / Math.max(1, totalFillUsd)) * 100))
   } else if (buyVolUsd > sellVolUsd * 1.35 && (topAskWall || obiPct < -12)) {
     absorptionState = 'BUY_ABSORPTION'
-    absorptionLabel = 'Heavy Ask Absorption (Techo)'
+    absorptionLabel = 'Heavy Ask Absorption (Resistance)'
     absorptionIntensity = Math.min(100, Math.round((buyVolUsd / Math.max(1, totalFillUsd)) * 100))
   }
 
@@ -1317,48 +1322,65 @@ export async function fetchLivePhoenixAccountState(authorityAddress) {
   const unrealizedPnlUsd = toUsd(margin.unrealizedPnl ?? sub?.unrealizedPnl ?? 0)
   const marginPositions = margin.positions || {}
 
+  const snapExch = await getCachedExchangeSnapshot(client).catch(() => null)
+  const exchMkts = Array.isArray(snapExch?.markets) ? snapExch.markets : []
+  const mktMetaMap = new Map(exchMkts.map((m) => [String(m.symbol || '').toUpperCase(), m]))
+
   const openPositions = Array.isArray(sub?.positions)
     ? sub.positions
-      .filter((p) => {
-        const units = Number(p.basePositionUnits ?? p.basePositionLots ?? p.baseLots ?? p.size ?? 0)
-        return Math.abs(units) > 0
-      })
       .map((p) => {
-        const sym = p.symbol || p.marketSymbol || String(p.assetId ?? '')
-        const mPos = marginPositions[sym] || {}
-        const signedSize = Number(p.basePositionUnits ?? p.basePositionLots ?? p.baseLots ?? p.size ?? 0)
-        const entryPx = Number(p.entryPriceUsd ?? p.entryPriceTicks ?? p.entryPrice ?? 0)
-        const markPx = Number(mPos.markPriceUsd ?? p.markPrice ?? entryPx)
-        const uPnl = toUsd(mPos.unrealizedPnl ?? p.unrealizedPnl ?? 0)
+        const sym = String(p.symbol || p.marketSymbol || p.assetId || '')
+        const mktMeta = mktMetaMap.get(sym.toUpperCase())
+        const lotDec = Number(mktMeta?.baseLotsDecimals ?? 2)
+        const usdTick = (Number(mktMeta?.tickSize) || 100) * Math.pow(10, lotDec - 6)
+        const rawUnits = Number(p.basePositionUnits ?? NaN)
+        const fallbackUnits = Number(p.basePositionLots ?? p.baseLots ?? p.size ?? 0) / Math.pow(10, lotDec)
+        const signedSize = Number.isFinite(rawUnits) ? rawUnits : fallbackUnits
+        const absSize = Math.abs(signedSize)
+        if (absSize <= 1e-9) return null
+
+        const mPos = marginPositions[sym] || marginPositions[sym.toUpperCase()] || {}
+        const entryPx =
+          Number(p.entryPriceUsd ?? p.entryPrice ?? 0) ||
+          Number(p.entryPriceTicks ?? 0) * usdTick
+        const posValUsd = Math.abs(toUsd(mPos.positionValue ?? 0))
+        const markPx = posValUsd > 0 ? posValUsd / absSize : entryPx
+        const uPnl = Number(((signedSize >= 0 ? markPx - entryPx : entryPx - markPx) * absSize).toFixed(2))
+        const liqPx = toUsd(mPos.liquidationPrice ?? p.liquidationPrice ?? 0)
         return {
           symbol: sym,
           side: signedSize >= 0 ? 'LONG' : 'SHORT',
-          size: Math.abs(signedSize),
+          size: absSize,
           entryPx,
           entryPrice: entryPx,
           markPx,
           markPrice: markPx,
           unrealizedPnlUsd: uPnl,
           unrealizedPnl: uPnl,
-          liqPx: Number(mPos.liquidationPriceUsd ?? p.liquidationPrice ?? 0),
+          liqPx,
         }
       })
+      .filter(Boolean)
     : []
 
   const openOrders = Array.isArray(sub?.orders)
-    ? sub.orders.flatMap((g) =>
-      (g?.orders || []).map((o) => ({
-        symbol: g.symbol || o.symbol || '',
-        side: o.side || '',
-        price: Number(o.priceUsd ?? o.price ?? 0),
-        size: Number(o.sizeRemainingUnits ?? o.sizeRemainingLots ?? o.size ?? 0),
+    ? sub.orders.flatMap((g) => {
+      const sym = g.symbol || ''
+      const mktMeta = mktMetaMap.get(sym.toUpperCase())
+      const lotDec = Number(mktMeta?.baseLotsDecimals ?? 2)
+      const usdTick = (Number(mktMeta?.tickSize) || 100) * Math.pow(10, lotDec - 6)
+      return (g?.orders || []).map((o) => ({
+        symbol: sym || o.symbol || '',
+        side: String(o.side || '').toUpperCase(),
+        price: Number(o.priceUsd ?? o.price ?? 0) || Number(o.priceInTicks ?? 0) * usdTick,
+        size: Number(o.sizeRemainingUnits ?? NaN) || Number(o.sizeRemainingLots ?? o.size ?? 0) / Math.pow(10, lotDec),
         orderId: String(o.orderSequenceNumber ?? o.clientOrderId ?? ''),
-      })),
-    )
+      }))
+    })
     : Array.isArray(sub?.openOrders)
       ? sub.openOrders.map((o) => ({
         symbol: o.symbol || o.marketSymbol || '',
-        side: o.side || '',
+        side: String(o.side || '').toUpperCase(),
         price: Number(o.price ?? 0),
         size: Number(o.size ?? o.remainingSize ?? 0),
         orderId: String(o.orderSequenceNumber ?? o.clientOrderId ?? ''),
@@ -1503,6 +1525,7 @@ export async function buildCancelAllOrdersTx({ account, symbol, connection: exte
     recentBlockhash: blockhash,
     instructions: [
       ComputeBudgetProgram.setComputeUnitLimit({ units: 150_000 }),
+      ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 15_000 }),
       kitInstructionToWeb3(cancelIx),
     ],
   }).compileToV0Message()
