@@ -11,6 +11,7 @@ import {
   fetchWalletUsdcBalance,
   isFlightBuilderConfigured,
 } from '../src/core/phoenix/PhoenixNativeService.js'
+import { fetchLivePhoenixAccountState } from '../src/core/phoenix/PhoenixPairEngine.js'
 import {
   isValidSolanaAddress,
   shortenAddress,
@@ -144,6 +145,16 @@ test('PhoenixNativeService: calcUsdTickSize scales by baseLotsDecimals and build
   })
   assert.ok(makerTx.transaction)
   assert.equal(makerTx.ixCount, 4) // 2 ComputeBudget + 1 Maker Entry + 1 Memo (no premature ReduceOnly/SL)
+})
+
+test('PhoenixPairEngine: fetchLivePhoenixAccountState parses TraderState snapshot without errors', async () => {
+  const acc = await fetchLivePhoenixAccountState('332xM3WW4ekckVhgLpRExdxoLw9byXgLtN8LNZVV4Uxt')
+  assert.ok(acc)
+  assert.equal(acc.initialized, true)
+  assert.ok(Number.isFinite(acc.equityUsd))
+  assert.ok(Number.isFinite(acc.freeCollateralUsd))
+  assert.ok(Array.isArray(acc.openPositions))
+  assert.ok(Array.isArray(acc.openOrders))
 })
 
 test('Router: resolves clean English paths without /en/ prefix', () => {

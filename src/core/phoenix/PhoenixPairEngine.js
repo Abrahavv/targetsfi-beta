@@ -1322,7 +1322,8 @@ export async function fetchLivePhoenixAccountState(authorityAddress) {
   const unrealizedPnlUsd = toUsd(margin.unrealizedPnl ?? sub?.unrealizedPnl ?? 0)
   const marginPositions = margin.positions || {}
 
-  const snapExch = await getCachedExchangeSnapshot(client).catch(() => null)
+  const snapExch = cachedExchangeSnapshot || (await client.api.exchange().getSnapshot().catch(() => null))
+  if (snapExch) cachedExchangeSnapshot = snapExch
   const exchMkts = Array.isArray(snapExch?.markets) ? snapExch.markets : []
   const mktMetaMap = new Map(exchMkts.map((m) => [String(m.symbol || '').toUpperCase(), m]))
 

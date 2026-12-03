@@ -33,20 +33,20 @@
             <span class="font-bold text-amber-300">{{ zScore >= 0 ? '+' : '' }}{{ zScore.toFixed(2) }}σ</span>
           </div>
           <div>
-            <span class="text-[10px] text-zinc-500 font-sans block">OU Ï„â‚/â‚‚</span>
+            <span class="text-[10px] text-zinc-500 font-sans block">OU τ₁/₂</span>
             <span class="text-zinc-200">{{ (telemetry?.stats?.halfLifeHours ?? 12).toFixed(1) }}h</span>
           </div>
           <div>
             <span class="text-[10px] text-zinc-500 font-sans block">Net Account Delta</span>
-            <span class="text-zinc-200">{{ accountNetDeltaUsd !== null ? `${accountNetDeltaUsd >= 0 ? '+' : ''}$${Math.round(accountNetDeltaUsd).toLocaleString()}` : 'â€”' }}</span>
+            <span class="text-zinc-200">{{ accountNetDeltaUsd !== null ? `${accountNetDeltaUsd >= 0 ? '+' : ''}$${Math.round(accountNetDeltaUsd).toLocaleString()}` : '—' }}</span>
           </div>
           <div>
-            <span class="text-[10px] text-zinc-500 font-sans block">Equity Phoenix</span>
-            <span class="text-zinc-200">{{ accountState?.initialized ? `$${accountState.equityUsd.toFixed(2)}` : 'â€”' }}</span>
+            <span class="text-[10px] text-zinc-500 font-sans block">Phoenix Equity</span>
+            <span class="text-zinc-200">{{ accountState?.initialized ? `$${accountState.equityUsd.toFixed(2)}` : '—' }}</span>
           </div>
           <div>
             <span class="text-[10px] text-zinc-500 font-sans block">Free</span>
-            <span class="text-emerald-400">{{ accountState?.initialized ? `$${accountState.freeCollateralUsd.toFixed(2)}` : 'â€”' }}</span>
+            <span class="text-emerald-400">{{ accountState?.initialized ? `$${accountState.freeCollateralUsd.toFixed(2)}` : '—' }}</span>
           </div>
         </div>
 
