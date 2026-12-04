@@ -1,0 +1,14 @@
+{
+  "name": "targetsfi-wasm",
+  "type": "module",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "files": [
+    "targetsfi_wasm_bg.wasm",
+    "targetsfi_wasm.js"
+  ],
+  "main": "targetsfi_wasm.js",
+  "sideEffects": [
+    "./snippets/*"
+  ]
+}

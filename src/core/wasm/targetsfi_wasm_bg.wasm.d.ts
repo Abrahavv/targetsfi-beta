@@ -1,0 +1,32 @@
+/* tslint:disable */
+/* eslint-disable */
+export const memory: WebAssembly.Memory;
+export const wasm_build_leverage_pools: (a: any, b: number, c: number) => [number, number, number];
+export const wasm_compute_cme_futures: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
+export const wasm_compute_compound_interest: (a: number, b: number, c: number, d: number) => [number, number, number];
+export const wasm_compute_compounding_schedule: (a: number, b: number, c: number) => [number, number, number];
+export const wasm_compute_ev_and_kelly: (a: number, b: number, c: number, d: number) => [number, number, number];
+export const wasm_compute_forex_lotaje: (a: number, b: number, c: number, d: number) => [number, number, number];
+export const wasm_compute_indicator_bundle: (a: any, b: any, c: any) => [number, number, number];
+export const wasm_compute_journal_metrics: (a: any, b: number) => [number, number, number];
+export const wasm_compute_liq_map_bins: (a: any, b: number, c: number, d: number) => [number, number, number];
+export const wasm_compute_loss_streak_probability: (a: number, b: number, c: number) => number;
+export const wasm_compute_microstructure: (a: any, b: any, c: any) => [number, number, number];
+export const wasm_compute_option_plan: (a: any, b: any, c: number, d: number, e: number, f: number, g: any, h: any, i: number, j: number, k: number) => [number, number, number];
+export const wasm_compute_orderflow_chart: (a: any, b: any, c: any, d: any, e: number, f: number, g: number, h: number, i: number) => [number, number, number];
+export const wasm_compute_pair_analytics: (a: any, b: any, c: number, d: number, e: number, f: number) => [number, number, number];
+export const wasm_compute_perp_risk: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number];
+export const wasm_compute_real_orderflow_profile: (a: any, b: any, c: any, d: number, e: number, f: number) => [number, number, number];
+export const wasm_compute_synthetic_pair_plan: (a: any, b: any, c: any, d: any, e: number, f: number, g: number, h: any, i: any, j: any, k: number, l: number) => [number, number, number];
+export const wasm_compute_target_perp_order_plan: (a: any, b: any, c: any, d: any, e: any, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: any, n: number, o: number, p: number, q: number, r: number) => [number, number, number];
+export const wasm_evaluate_targets_portfolio: (a: any) => [number, number, number];
+export const wasm_savgol_1d: (a: number, b: number) => [number, number];
+export const wasm_walk_orderbook_vwap: (a: any, b: any, c: any, d: number) => [number, number, number];
+export const __wbindgen_malloc: (a: number, b: number) => number;
+export const __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;
+export const __wbindgen_free: (a: number, b: number, c: number) => void;
+export const __wbindgen_exn_store: (a: number) => void;
+export const __externref_table_alloc: () => number;
+export const __wbindgen_externrefs: WebAssembly.Table;
+export const __externref_table_dealloc: (a: number) => void;
+export const __wbindgen_start: () => void;
