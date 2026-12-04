@@ -5,8 +5,10 @@ import App from './App.vue'
 import router from './router/index.js'
 
 import { StorageFactory } from './core/infrastructure/StorageFactory.js'
+import { ensureApiSession } from './core/api/sessionGuard.js'
 
 async function init() {
+  ensureApiSession().catch(() => {})
   // Robust Infrastructure Init (Margaret Hamilton)
   try {
     await StorageFactory.migrateFromLocalStorage();

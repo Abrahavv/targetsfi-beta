@@ -163,8 +163,10 @@ watch(
       errorMsg.value = ''
       copied.value = false
       refreshDetected()
+      setTimeout(refreshDetected, 150)
     }
   },
+  { immediate: true },
 )
 
 const orderedWallets = computed(() => {

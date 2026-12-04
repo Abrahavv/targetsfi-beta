@@ -246,6 +246,7 @@ watch(
       }
     }
   },
+  { immediate: true },
 )
 
 function setPct(frac) {

@@ -1,29 +1,90 @@
 // Client wrapper for Tokens.xyz API v1 via /api/tokens (x-api-key injected server-side)
+import { apiFetch } from './sessionGuard.js'
 
 const REQUEST_TIMEOUT_MS = 6000
+const GET_CACHE_TTL_MS = 10_000
+const SNAPSHOT_CACHE_TTL_MS = 8_000
+const MAX_CLIENT_CACHE = 128
+
+const clientCache = new Map()
+const inFlightRequests = new Map()
+
+function readClientCache(key) {
+  const entry = clientCache.get(key)
+  if (!entry) return null
+  if (Date.now() > entry.expiresAt) {
+    clientCache.delete(key)
+    return null
+  }
+  return entry.value
+}
+
+function writeClientCache(key, value, ttlMs) {
+  if (clientCache.has(key)) clientCache.delete(key)
+  while (clientCache.size >= MAX_CLIENT_CACHE) {
+    const oldest = clientCache.keys().next().value
+    if (oldest === undefined) break
+    clientCache.delete(oldest)
+  }
+  clientCache.set(key, { value, expiresAt: Date.now() + ttlMs })
+}
 
 async function tokensRequest(path, { method = 'GET', query = null, body = null } = {}) {
   const cleanPath = String(path || '').replace(/^\/+/, '')
   const qs = query ? new URLSearchParams(query).toString() : ''
   const url = `/api/tokens/${cleanPath}${qs ? `?${qs}` : ''}`
 
-  const opts = {
-    method,
-    headers: { Accept: 'application/json' },
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  let cacheKey = null
+  let ttlMs = 0
+  if (method === 'GET') {
+    cacheKey = `GET:${url}`
+    ttlMs = GET_CACHE_TTL_MS
+  } else if (method === 'POST' && cleanPath === 'assets/market-snapshots' && Array.isArray(body?.mints)) {
+    const sorted = [...new Set(body.mints.map((m) => String(m || '').trim()).filter(Boolean))].slice(0, 250).sort()
+    cacheKey = `POST:snapshots:${sorted.join(',')}`
+    ttlMs = SNAPSHOT_CACHE_TTL_MS
   }
 
-  if (method === 'POST') {
-    opts.headers['Content-Type'] = 'application/json'
-    opts.body = JSON.stringify(body || {})
+  if (cacheKey) {
+    const cached = readClientCache(cacheKey)
+    if (cached !== null) return cached
+    const pending = inFlightRequests.get(cacheKey)
+    if (pending) return pending
   }
 
-  const res = await fetch(url, opts)
-  const payload = await res.json().catch(() => null)
-  if (!res.ok) {
-    throw new Error(payload?.error || payload?.message || `Tokens.xyz API ${res.status}`)
+  const exec = (async () => {
+    const opts = {
+      method,
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    }
+
+    if (method === 'POST') {
+      opts.headers['Content-Type'] = 'application/json'
+      opts.body = JSON.stringify(body || {})
+    }
+
+    const res = await apiFetch(url, opts)
+    const payload = await res.json().catch(() => null)
+    if (!res.ok) {
+      throw new Error(payload?.error || payload?.message || `Tokens.xyz API ${res.status}`)
+    }
+    if (cacheKey && ttlMs > 0) {
+      writeClientCache(cacheKey, payload, ttlMs)
+    }
+    return payload
+  })()
+
+  if (!cacheKey) return exec
+
+  inFlightRequests.set(cacheKey, exec)
+  try {
+    return await exec
+  } finally {
+    if (inFlightRequests.get(cacheKey) === exec) {
+      inFlightRequests.delete(cacheKey)
+    }
   }
-  return payload
 }
 
 export const tokensXyzApi = {

@@ -9,7 +9,7 @@ Formal specification of safety invariants, mathematical properties, and countere
 - **Phoenix Perps Program ID:** `EtrnLzgbS7nMMy5fbD42kXiUzGg8XQzJ972Xtk1cjWih`
 - **Phoenix Ember Wrapper Program ID:** `EMBERpYNE6ehWmXymZZS2skiFmCa9V5dp14e1iduM5qy`
 - **Executable Proof Suites:**
-  - JS / Solana V0 / Fuzzing (`23/23` passing): `npm test` ([tests/router-properties.test.mjs](tests/router-properties.test.mjs), [tests/summit-invariants.test.mjs](tests/summit-invariants.test.mjs), [tests/targetsfi.test.mjs](tests/targetsfi.test.mjs))
+  - JS / Solana V0 / Concurrency / SAS PDA Fuzzing (`33/33` passing): `npm test` ([tests/agent-attestation.test.mjs](tests/agent-attestation.test.mjs), [tests/api-hardening.test.mjs](tests/api-hardening.test.mjs), [tests/router-properties.test.mjs](tests/router-properties.test.mjs), [tests/summit-invariants.test.mjs](tests/summit-invariants.test.mjs), [tests/targetsfi.test.mjs](tests/targetsfi.test.mjs))
   - Rust Quant & WASM Engine (`15/15` passing): `cargo test --workspace` ([crates/targetsfi-quant](crates/targetsfi-quant))
 
 ---
@@ -25,7 +25,8 @@ Formal specification of safety invariants, mathematical properties, and countere
 | **I-5** | **Virgin Onboarding (`8199BEQA`)** | $\forall W = \text{BUILDER}: \text{eligibleForReferral} = \text{false} \land \text{activate}(\text{BUILDER}) = \bot$; virgin users co-sign `activateReferralTx` prior to first deposit | `P5` |
 | **I-6** | **V0 MTU & OCO Lot Conservation** | $\forall \text{valid plan}$: $\text{wireBytes}(\text{tx}) \le 1232\text{B}$, $\sum \text{lots}_{TP_i} \le \text{lots}_{\text{entry}}$, Maker omits premature `ReduceOnly`, `BigInt` RPC values safely normalized | `P6` + Rust `target_perp_daily_loss_lock` |
 | **I-7** | **Monotonic Delta Rebalance** | $\forall P$: $\|\Delta\| < \$5 \implies \neg\text{needed}$; $\|\Delta\| \ge \$5 \implies \|\Delta_{\text{proj}}\| < \|\Delta\| \land \text{closeSide} = \neg\text{positionSide}$ | `P7` |
-| **I-8** | **Zero-Trust RPC & Bundle Hygiene** | `/api/rpc` permits strictly 16 read/tx Solana methods (`batch <= 5`, `body <= 64KB`); built `dist/assets/*.js` contains `0` occurrences of `api-key=` | `summit-invariants.test.mjs` |
+| **I-8** | **Zero-Trust RPC, Session & 1k Coalescing** | `/api/rpc` enforces strict same-origin + `HttpOnly` HMAC cookie, 16 methods (`batch <= 5`, `body <= 64KB`), `1,000` concurrent calls coalesce to `1` upstream fetch; `dist/assets/*.js` contains `0` occurrences of `api-key=` | `summit-invariants.test.mjs` + `api-hardening.test.mjs` |
+| **I-9** | **Official Solana Attestation Service PDA** | $\forall \text{attest}$: Official SAS (`22zoJMtd...4BdG`) PDA $= \text{findPDA}(\text{"attestation"}, C, S, W_{\text{agent}})$, `score` $\in [0,100]$, `wireBytes` $\le 1232\text{B}$, top-level `SystemProgram` blocked | `agent-attestation.test.mjs` (live Devnet sim) |
 
 ---
 

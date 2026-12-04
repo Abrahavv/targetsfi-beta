@@ -112,7 +112,7 @@ export default defineConfig(({ mode }) => {
       devOptions: { enabled: false },
       selfDestroying: false,
       workbox: {
-        globIgnores: ['**/html2pdf-*.js', '**/xlsx-*.js'],
+        globIgnores: ['**/html2pdf-*.js', '**/pdf-*.js', '**/xlsx-*.js'],
       },
       includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'masked-icon.svg'],
       manifest: {
@@ -147,13 +147,23 @@ export default defineConfig(({ mode }) => {
     },
   },
   build: {
-    chunkSizeWarningLimit: 950,
+    chunkSizeWarningLimit: 1000,
     rollupOptions: {
       output: {
-        manualChunks: {
-          'vue-vendor': ['vue', 'vue-router', 'pinia'],
-          'solana-web3': ['@solana/web3.js'],
-          'phoenix-rise': ['@ellipsis-labs/rise'],
+        manualChunks(id) {
+          if (!id.includes('node_modules')) return undefined
+          if (id.includes('/vue/') || id.includes('/vue-router/') || id.includes('/pinia/') || id.includes('/@vue/')) {
+            return 'vue-vendor'
+          }
+          if (id.includes('/@ellipsis-labs/rise/')) return 'phoenix-rise'
+          if (id.includes('/@solana/web3.js/')) return 'solana-web3'
+          if (id.includes('/chart.js/')) return 'chart-vendor'
+          if (id.includes('/jspdf/')) return 'pdf-jspdf'
+          if (id.includes('/html2canvas/') || id.includes('/html2pdf.js/') || id.includes('/dompurify/')) {
+            return 'pdf-canvas'
+          }
+          if (id.includes('/xlsx/')) return 'xlsx-vendor'
+          return undefined
         },
       },
     },

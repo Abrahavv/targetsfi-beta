@@ -85,7 +85,7 @@ const allTools = [
   { key: 'marketdelta',    label: 'Delta Neutral',     audience: 'Pairs Stat-Arb (/delta)',          iconKey: 'marketdelta' },
   { key: 'heatmap',        label: 'Liquidity Map',     audience: 'Orderflow & Depth',                iconKey: 'heatmap' },
   { key: 'journaling',     label: 'On-Chain Journal',  audience: 'Phoenix & CSV Analytics',          iconKey: 'journaling' },
-  { key: 'agent_audit',    label: 'Agent Audit',       audience: 'Phoenix Trust Cert & Leaderboard (Demo)', iconKey: 'agent_audit' },
+  { key: 'agent_audit',    label: 'Agent Audit',       audience: 'Phoenix Agent Auditor & Devnet Attestation', iconKey: 'agent_audit' },
   { key: 'targets',        label: 'Targets Spot',      audience: 'Spot Targets (/targets-spot)',     iconKey: 'targets' },
   { key: 'stonks',         label: 'Target Stonks',     audience: 'Spot Solana',                      iconKey: 'stonks' },
   { key: 'dex',            label: 'Crypto Perp',       audience: 'Calculators',                      iconKey: 'dex' },
@@ -114,7 +114,7 @@ watch(() => props.isOpen, (open) => {
       inputRef.value?.focus()
     })
   }
-})
+}, { immediate: true })
 
 function close() {
   emit('close')

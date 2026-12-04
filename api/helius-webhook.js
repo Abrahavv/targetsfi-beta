@@ -126,6 +126,49 @@ export function classifyHeliusEvent(evt, config = {}) {
   return { burn, fill };
 }
 
+export function buildBatchBurnInsert(burns) {
+  if (!Array.isArray(burns) || burns.length === 0) return null;
+  const values = [];
+  const params = [];
+  let idx = 1;
+  for (const b of burns) {
+    values.push(`($${idx}, $${idx + 1}, $${idx + 2}, $${idx + 3}, $${idx + 4}, $${idx + 5})`);
+    params.push(b.signature, b.vault_type, b.amount_raw, b.entropy_rate_bps, b.slot, b.burned_at);
+    idx += 6;
+  }
+  return {
+    sql: `INSERT INTO tfx_burns (signature, vault_type, amount_raw, entropy_rate_bps, slot, burned_at)
+VALUES ${values.join(', ')} ON CONFLICT (signature) DO NOTHING`,
+    params,
+  };
+}
+
+export function buildBatchFillInsert(fills) {
+  if (!Array.isArray(fills) || fills.length === 0) return null;
+  const values = [];
+  const params = [];
+  let idx = 1;
+  for (const f of fills) {
+    values.push(`($${idx}, $${idx + 1}, $${idx + 2}, $${idx + 3}, $${idx + 4}, $${idx + 5}, $${idx + 6}, $${idx + 7})`);
+    params.push(
+      f.signature,
+      f.vault_pda,
+      f.market,
+      f.side,
+      f.notional_usdc_micro,
+      f.pnl_usdc_micro,
+      f.slot,
+      f.executed_at
+    );
+    idx += 8;
+  }
+  return {
+    sql: `INSERT INTO verified_fills (signature, vault_pda, market, side, notional_usdc_micro, pnl_usdc_micro, slot, executed_at)
+VALUES ${values.join(', ')} ON CONFLICT (signature) DO NOTHING`,
+    params,
+  };
+}
+
 export default async function handler(req, res) {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Cache-Control', 'no-store');
@@ -168,26 +211,12 @@ export default async function handler(req, res) {
   }
 
   let persisted = false;
-  if (isDbConfigured()) {
+  if (isDbConfigured() && (burns.length > 0 || fills.length > 0)) {
+    const burnBatch = buildBatchBurnInsert(burns);
+    const fillBatch = buildBatchFillInsert(fills);
     const writes = [];
-    for (const b of burns) {
-      writes.push(
-        dbQuery(
-          `INSERT INTO tfx_burns (signature, vault_type, amount_raw, entropy_rate_bps, slot, burned_at)
-           VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (signature) DO NOTHING`,
-          [b.signature, b.vault_type, b.amount_raw, b.entropy_rate_bps, b.slot, b.burned_at]
-        )
-      );
-    }
-    for (const f of fills) {
-      writes.push(
-        dbQuery(
-          `INSERT INTO verified_fills (signature, vault_pda, market, side, notional_usdc_micro, pnl_usdc_micro, slot, executed_at)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (signature) DO NOTHING`,
-          [f.signature, f.vault_pda, f.market, f.side, f.notional_usdc_micro, f.pnl_usdc_micro, f.slot, f.executed_at]
-        )
-      );
-    }
+    if (burnBatch) writes.push(dbQuery(burnBatch.sql, burnBatch.params));
+    if (fillBatch) writes.push(dbQuery(fillBatch.sql, fillBatch.params));
     const results = await Promise.all(writes);
     persisted = results.some((r) => r !== null);
   }

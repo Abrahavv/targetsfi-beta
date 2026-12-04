@@ -192,13 +192,14 @@
     <Toast />
 
     <!-- Global Solana Wallet Kit Modal (Solflare -> Phantom -> Backpack) -->
-    <SolanaWalletModal />
+    <SolanaWalletModal v-if="protocolStore.walletModalOpen" />
 
     <!-- Global Non-Custodial Deposit / Withdraw Modal -->
-    <GlobalFundsModal />
+    <GlobalFundsModal v-if="protocolStore.fundsModalOpen" />
 
     <!-- Command Palette (Ctrl+K) -->
     <CommandPalette
+      v-if="commandPaletteOpen"
       :isOpen="commandPaletteOpen"
       @close="commandPaletteOpen = false"
       @navigate="navigateTo"
@@ -227,16 +228,17 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
+import { ref, computed, defineAsyncComponent, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import Sidebar from './components/Sidebar.vue'
 import BottomNav from './components/BottomNav.vue'
 import MobileMenu from './components/MobileMenu.vue'
 import Toast from './components/Toast.vue'
-import CommandPalette from './components/CommandPalette.vue'
-import SolanaWalletModal from './components/SolanaWalletModal.vue'
-import GlobalFundsModal from './components/GlobalFundsModal.vue'
 import { marketStore } from './stores/market.js'
+
+const CommandPalette = defineAsyncComponent(() => import('./components/CommandPalette.vue'))
+const SolanaWalletModal = defineAsyncComponent(() => import('./components/SolanaWalletModal.vue'))
+const GlobalFundsModal = defineAsyncComponent(() => import('./components/GlobalFundsModal.vue'))
 import { useProtocolStore } from './stores/protocol.js'
 import { shortenAddress } from './core/domain/SolanaWalletService.js'
 import { useI18n } from './i18n.js'

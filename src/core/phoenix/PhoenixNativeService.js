@@ -29,6 +29,7 @@ import {
   isValidSolanaAddress,
   signWalletTransactionOnly,
 } from '../domain/SolanaWalletService.js'
+import { apiFetch } from '../api/sessionGuard.js'
 
 export const PHOENIX_BUILDER_AUTHORITY = (
   import.meta.env?.VITE_PHOENIX_BUILDER_AUTHORITY ||
@@ -1339,7 +1340,7 @@ export async function fetchWalletUsdcBalance(authority, rpcUrl = MAINNET_RPC_URL
 
   if (typeof window !== 'undefined' && typeof fetch === 'function') {
     try {
-      const proxyRes = await fetch(`/api/solana-rpc?wallet=${encodeURIComponent(cleanAuth)}`)
+      const proxyRes = await apiFetch(`/api/solana-rpc?wallet=${encodeURIComponent(cleanAuth)}`)
       const ct = String(proxyRes.headers?.get?.('content-type') || '')
       if (proxyRes.ok && ct.includes('application/json')) {
         const data = await proxyRes.json()

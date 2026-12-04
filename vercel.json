@@ -36,6 +36,10 @@
     ],
     "rewrites": [
         {
+            "source": "/api/session",
+            "destination": "/api/session"
+        },
+        {
             "source": "/api/tokens/:path*",
             "destination": "/api/tokens?path=:path*"
         },

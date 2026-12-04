@@ -1,6 +1,7 @@
 // Read-Only Solana Wallet On-Chain Auditor & TFX Score (0-100) Engine
-// Uses Helius Enhanced Transactions when HELIUS_API_KEY is configured,
-// with graceful fallback to public Solana Mainnet RPC (getBalance + getSignaturesForAddress).
+// Strict Guard + Singleflight/LRU Cache + Helius Enhanced Transactions with Public RPC Fallback
+import { cachedCoalesce, createLruCache, createSingleflight } from './_lib/cache.js';
+import { enforceApiGuard } from './_lib/security.js';
 
 const BASE58_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
@@ -10,6 +11,10 @@ const PHOENIX_PROGRAM_IDS = new Set([
   'F1ightu9cujFYo34k9CabifLrJT8qzfDVM2Q7BqhJn2W',
 ]);
 const LAMPORTS_PER_SOL = 1_000_000_000;
+const PUBLIC_FALLBACK_RPC = 'https://solana-rpc.publicnode.com';
+
+const pnlCache = createLruCache({ maxEntries: 512 });
+const pnlSingleflight = createSingleflight();
 
 function computeTfxScore({ winRatePct, sharpe, maxDdPct, verifiedTrades, phoenixTrades }) {
   const wrScore = Math.min(35, Math.max(0, (winRatePct / 70) * 35));
@@ -35,7 +40,6 @@ function analyzeHeliusTransactions(wallet, txs) {
 
     if (isPhoenix) phoenixTrades++;
 
-    // Net USDC delta for wallet from tokenTransfers
     let usdcDelta = 0;
     let absUsdcFlow = 0;
     if (Array.isArray(tx.tokenTransfers)) {
@@ -81,7 +85,6 @@ function analyzeHeliusTransactions(wallet, txs) {
   const std = Math.sqrt(variance);
   const sharpe = std > 0 ? Math.max(-3, Math.min(5, (mean / std) * Math.sqrt(Math.min(verifiedTrades, 30)))) : 0;
 
-  // Peak-to-valley equity drawdown %
   let equity = 1000;
   let peak = 1000;
   let maxDdPct = 0;
@@ -121,12 +124,31 @@ async function rpcCall(url, method, params, signal) {
   return data.result;
 }
 
-export default async function handler(req, res) {
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('Cache-Control', 's-maxage=30, stale-while-revalidate=60');
+async function rpcCallWithFailover(primaryUrl, method, params, signal) {
+  try {
+    return await rpcCall(primaryUrl, method, params, signal);
+  } catch {
+    if (primaryUrl === PUBLIC_FALLBACK_RPC) throw new Error('RPC unavailable');
+    return rpcCall(PUBLIC_FALLBACK_RPC, method, params, signal);
+  }
+}
 
+export default async function handler(req, res) {
   if (req.method !== 'GET') {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
     return res.status(405).json({ error: 'Method not allowed' });
+  }
+
+  if (
+    !enforceApiGuard(req, res, {
+      requireOrigin: false,
+      requireSession: true,
+      bucket: 'wallet-pnl',
+      limit: 30,
+      windowMs: 60_000,
+    })
+  ) {
+    return;
   }
 
   const rawWallet = req.query?.wallet;
@@ -136,73 +158,94 @@ export default async function handler(req, res) {
   const wallet = rawWallet.trim();
   const heliusKey = process.env.HELIUS_API_KEY ? String(process.env.HELIUS_API_KEY).trim() : '';
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 7500);
-
   try {
-    const rpcUrl = heliusKey
-      ? `https://mainnet.helius-rpc.com/?api-key=${encodeURIComponent(heliusKey)}`
-      : 'https://api.mainnet-beta.solana.com';
+    const { value, cacheStatus } = await cachedCoalesce({
+      cache: pnlCache,
+      singleflight: pnlSingleflight,
+      key: `pnl:${wallet}`,
+      ttlMs: 30_000,
+      staleMs: 120_000,
+      fetcher: async () => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 7500);
+        try {
+          const rpcUrl = heliusKey
+            ? `https://mainnet.helius-rpc.com/?api-key=${encodeURIComponent(heliusKey)}`
+            : PUBLIC_FALLBACK_RPC;
 
-    const balRes = await rpcCall(rpcUrl, 'getBalance', [wallet, { commitment: 'confirmed' }], controller.signal);
-    const solBalance = Number(balRes?.value ?? 0) / LAMPORTS_PER_SOL;
-    const slot = balRes?.context?.slot ?? null;
+          const balRes = await rpcCallWithFailover(
+            rpcUrl,
+            'getBalance',
+            [wallet, { commitment: 'confirmed' }],
+            controller.signal
+          );
+          const solBalance = Number(balRes?.value ?? 0) / LAMPORTS_PER_SOL;
+          const slot = balRes?.context?.slot ?? null;
 
-    if (heliusKey) {
-      const txRes = await fetch(
-        `https://api.helius.xyz/v0/addresses/${encodeURIComponent(wallet)}/transactions?api-key=${encodeURIComponent(heliusKey)}&limit=50`,
-        { headers: { Accept: 'application/json' }, signal: controller.signal }
-      );
-      if (txRes.ok) {
-        const txs = await txRes.json();
-        if (Array.isArray(txs)) {
-          const metrics = analyzeHeliusTransactions(wallet, txs);
-          return res.status(200).json({
+          if (heliusKey) {
+            const txRes = await fetch(
+              `https://api.helius.xyz/v0/addresses/${encodeURIComponent(wallet)}/transactions?api-key=${encodeURIComponent(heliusKey)}&limit=50`,
+              { headers: { Accept: 'application/json' }, signal: controller.signal }
+            );
+            if (txRes.ok) {
+              const txs = await txRes.json();
+              if (Array.isArray(txs)) {
+                const metrics = analyzeHeliusTransactions(wallet, txs);
+                return {
+                  wallet,
+                  mode: 'helius-live',
+                  slot,
+                  solBalance: Number(solBalance.toFixed(4)),
+                  scannedTxs: txs.length,
+                  ...metrics,
+                  asOfTsMs: Date.now(),
+                };
+              }
+            }
+          }
+
+          const sigs = await rpcCallWithFailover(
+            rpcUrl,
+            'getSignaturesForAddress',
+            [wallet, { limit: 40, commitment: 'confirmed' }],
+            controller.signal
+          );
+          const list = Array.isArray(sigs) ? sigs : [];
+          const okCount = list.filter((s) => !s.err).length;
+          const successRate = list.length > 0 ? (okCount / list.length) * 100 : 0;
+          const baseScore = Math.min(
+            82,
+            Math.round(successRate * 0.45 + Math.min(list.length, 40) * 0.8 + (solBalance >= 1 ? 10 : 4))
+          );
+
+          return {
             wallet,
-            mode: 'helius-live',
+            mode: 'solana-rpc-lite',
             slot,
             solBalance: Number(solBalance.toFixed(4)),
-            scannedTxs: txs.length,
-            ...metrics,
+            scannedTxs: list.length,
+            verifiedTrades: okCount,
+            phoenixTrades: 0,
+            winRatePct: Number(successRate.toFixed(1)),
+            sharpe: 0,
+            maxDdPct: 0,
+            netPnlUsd: 0,
+            totalVolumeUsd: 0,
+            tfxScore: baseScore,
+            eligibleForTfxAlpha: baseScore >= 70 && okCount >= 10,
+            note: 'On-chain Solana RPC audit active. Configure HELIUS_API_KEY in Vercel for full swap decoding and USDC PnL.',
             asOfTsMs: Date.now(),
-          });
+          };
+        } finally {
+          clearTimeout(timer);
         }
-      }
-    }
-
-    // Fallback: Public Solana Mainnet RPC signature audit (zero API key required)
-    const sigs = await rpcCall(
-      rpcUrl,
-      'getSignaturesForAddress',
-      [wallet, { limit: 40, commitment: 'confirmed' }],
-      controller.signal
-    );
-    const list = Array.isArray(sigs) ? sigs : [];
-    const okCount = list.filter((s) => !s.err).length;
-    const successRate = list.length > 0 ? (okCount / list.length) * 100 : 0;
-    const baseScore = Math.min(82, Math.round(successRate * 0.45 + Math.min(list.length, 40) * 0.8 + (solBalance >= 1 ? 10 : 4)));
-
-    return res.status(200).json({
-      wallet,
-      mode: 'solana-rpc-lite',
-      slot,
-      solBalance: Number(solBalance.toFixed(4)),
-      scannedTxs: list.length,
-      verifiedTrades: okCount,
-      phoenixTrades: 0,
-      winRatePct: Number(successRate.toFixed(1)),
-      sharpe: 0,
-      maxDdPct: 0,
-      netPnlUsd: 0,
-      totalVolumeUsd: 0,
-      tfxScore: baseScore,
-      eligibleForTfxAlpha: baseScore >= 70 && okCount >= 10,
-      note: 'On-chain Solana RPC audit active. Configure HELIUS_API_KEY in Vercel for full swap decoding and USDC PnL.',
-      asOfTsMs: Date.now(),
+      },
     });
+
+    res.setHeader('X-Cache', cacheStatus);
+    res.setHeader('Cache-Control', 'private, max-age=30');
+    return res.status(200).json(value);
   } catch {
     return res.status(502).json({ error: 'Unable to query Solana network at this time' });
-  } finally {
-    clearTimeout(timer);
   }
 }

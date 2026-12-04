@@ -20,6 +20,10 @@
    - **Control:** `sanitizePerpQuery` and `sanitizeDeltaQuery` validate symbols against live exchange markets, reject `long === short`, clamp leverage/risk/allocation bounds, and drop XSS/prototype-pollution payloads. Verified across **250 fuzzed inputs** (`P3`).
 5. **Untrusted Numeric / Market Feed Boundary (`crates/targetsfi-quant`, `PhoenixPairEngine.js`)**
    - **Control:** Rust quant functions reject `NaN`, `±Inf`, zero/negative prices, and oversized vectors (`MAX_CANDLES = 2,000`, `MAX_BOOK_LEVELS = 2,000`, `MAX_BODY_BYTES = 512 KB` in `targetsfi-api`), returning fail-closed plans (`valid = false`). L2 staleness (`> 5s`) disables FOK execution. Verified by `hostile_nan_inf_and_dos_bounds_fail_closed` and `P2` (`300` fuzzed edge tuples).
+6. **External Abuse & High-Concurrency Boundary (`api/_lib/security.js`, `api/_lib/cache.js`, `api/session.js`)**
+   - **Control:** All frontend proxies enforce strict same-origin validation (rejecting wildcard `*.vercel.app` and missing-origin `POST`), `HttpOnly; Secure; SameSite=Strict` HMAC-SHA256 session cookies (`timingSafeEqual` + User-Agent hash), bounded per-IP rate limiting, O(1) LRU + singleflight coalescing, and automatic public RPC failover. Verified via `tests/api-hardening.test.mjs` (`1,000` concurrent `/api/rpc` calls coalesced into `1` upstream fetch in `<300ms`).
+7. **Official Solana Attestation Service (`SAS`) PDA Boundary (`src/core/phoenix/AgentAttestationService.js`)**
+   - **Control:** Uses Solana Foundation's official `22zoJMtdu4tQc2PzL74ZUT7FrwgB1Udec8DdW4yw4BdG` program (`Credential` + `Schema` `TFX_AGENT_V1` + `Attestation` PDA, zero custom smart contracts) compiled into atomic V0 transactions passing `assertTransactionSafety` (`allowSas: true`) while keeping top-level `SystemProgram` transfers unconditionally blocked. Verified via `tests/agent-attestation.test.mjs` including live Devnet RPC simulation.
 
 ---
 
@@ -36,6 +40,6 @@
 | Suite | Command | Result |
 | :--- | :--- | :--- |
 | **Rust Workspace Tests** | `cargo test --workspace` | **15 / 15 passed** (`0` failed) |
-| **Production Bundle Build** | `npm run build` | **Succeeded** (`0` errors, `dist/` clean) |
-| **JS Property, Fuzz & Bundle Hygiene** | `npm test` | **23 / 23 passed** (`0` failed) |
+| **Production Bundle Build** | `npm run build` | **Succeeded** (`0` errors, `0` chunk warnings, `dist/` clean) |
+| **JS Property, Fuzz, Concurrency & SAS PDA Suite** | `npm test` | **33 / 33 passed** (`0` failed) |
 | **Unified One-Command Gate** | `npm run verify` | **PASS** |

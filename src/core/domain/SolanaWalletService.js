@@ -97,13 +97,13 @@ function wrapStandardWallet(stdWallet) {
       }
     },
     signAndSendTransaction: signAndSendFeat?.signAndSendTransaction
-      ? async (tx) => {
+      ? async (tx, chain = 'solana:mainnet') => {
           const acc = stdWallet.accounts?.[0]
           const bytes = tx.serialize()
           const res = await signAndSendFeat.signAndSendTransaction({
             account: acc,
             transaction: bytes,
-            chain: 'solana:mainnet',
+            chain,
           })
           const sigBytes = (Array.isArray(res) ? res[0] : res)?.signature
           return { signature: sigBytes instanceof Uint8Array ? bytesToBase58(sigBytes) : String(sigBytes || '') }
@@ -117,8 +117,12 @@ function resolveProviderHandle(providerId) {
   ensureWalletStandardDiscovery()
   const w = window
 
-  if (providerId === 'phantom') return w.phantom?.solana?.isPhantom ? w.phantom.solana : null
-  if (providerId === 'solflare') return w.solflare?.isSolflare ? w.solflare : null
+  if (providerId === 'phantom') {
+    return w.phantom?.solana?.isPhantom ? w.phantom.solana : (w.solana?.isPhantom ? w.solana : null)
+  }
+  if (providerId === 'solflare') {
+    return w.solflare?.isSolflare ? w.solflare : (w.solana?.isSolflare ? w.solana : null)
+  }
   if (providerId === 'backpack') return w.backpack?.solana || (w.xnft?.solana ?? null)
   if (providerId === 'solana') return w.solana ?? null
   if (providerId?.startsWith('std:')) {
@@ -266,6 +270,7 @@ const MEMO_PROGRAM_ID = 'MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr';
 const SPL_TOKEN_PROGRAM_ID = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA';
 const ATA_PROGRAM_ID = 'ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL';
 const PHOENIX_EMBER_PROGRAM_ID = 'EMBERpYNE6ehWmXymZZS2skiFmCa9V5dp14e1iduM5qy';
+const SOLANA_ATTESTATION_SERVICE_PROGRAM_ID = '22zoJMtdu4tQc2PzL74ZUT7FrwgB1Udec8DdW4yw4BdG';
 const SYSTEM_PROGRAM_ID = '11111111111111111111111111111111';
 
 /** Fail-closed top-level Program ID & feePayer allowlist gate before wallet signing. */
@@ -283,6 +288,8 @@ export function assertTransactionSafety(transaction, policy = {}) {
   const allowed = new Set([COMPUTE_BUDGET_PROGRAM_ID, MEMO_PROGRAM_ID]);
   if (policy.phoenixProgramId) allowed.add(String(policy.phoenixProgramId));
   if (policy.flightProgramId) allowed.add(String(policy.flightProgramId));
+  if (policy.allowSas === true) allowed.add(SOLANA_ATTESTATION_SERVICE_PROGRAM_ID);
+  if (policy.attestProgramId) allowed.add(String(policy.attestProgramId));
   if (policy.allowSplToken === true) {
     allowed.add(SPL_TOKEN_PROGRAM_ID);
     allowed.add(ATA_PROGRAM_ID);
@@ -384,7 +391,8 @@ export async function signAndSendMainnetTransaction(
   }
 
   if (typeof handle.signAndSendTransaction === 'function') {
-    const res = await handle.signAndSendTransaction(transaction);
+    const targetChain = lifetime?.chain || 'solana:mainnet';
+    const res = await handle.signAndSendTransaction(transaction, targetChain);
     const signature = typeof res === 'string' ? res : res?.signature;
     if (!signature) throw new Error('Wallet did not return a transaction signature');
     return signature;
@@ -393,4 +401,14 @@ export async function signAndSendMainnetTransaction(
   throw new Error('Connected wallet does not support transaction signing');
 }
 
-export const signAndSendDevnetTransaction = signAndSendMainnetTransaction;
+export async function signAndSendDevnetTransaction(
+  transaction,
+  connection,
+  providerId = 'auto',
+  lifetime = null,
+) {
+  return signAndSendMainnetTransaction(transaction, connection, providerId, {
+    ...(lifetime || {}),
+    chain: 'solana:devnet',
+  });
+}

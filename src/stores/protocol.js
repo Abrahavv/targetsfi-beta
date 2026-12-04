@@ -15,11 +15,7 @@ import {
   connectWallet as connectSolanaProvider,
   disconnectWallet as disconnectSolanaProvider,
 } from '../core/domain/SolanaWalletService.js';
-import {
-  MAINNET_RPC_URL,
-  fetchTraderRiskState,
-  fetchWalletUsdcBalance,
-} from '../core/phoenix/PhoenixNativeService.js';
+import { apiFetch } from '../core/api/sessionGuard.js';
 
 const STORAGE_KEY = 'targetsfi_protocol_wallet';
 const PROVIDER_STORAGE_KEY = 'targetsfi_protocol_wallet_provider';
@@ -125,6 +121,10 @@ export const useProtocolStore = defineStore('protocol', () => {
       return null;
     }
 
+    const { MAINNET_RPC_URL, fetchTraderRiskState, fetchWalletUsdcBalance } = await import(
+      '../core/phoenix/PhoenixNativeService.js'
+    );
+
     // Update wallet USDC independently so RPC latency never blocks Phoenix Equity display
     fetchWalletUsdcBalance(addr, MAINNET_RPC_URL)
       .then((wBal) => {
@@ -215,7 +215,7 @@ export const useProtocolStore = defineStore('protocol', () => {
     loadingWallet.value = true;
     lastError.value = '';
     try {
-      const res = await fetch(`/api/solana-rpc?wallet=${encodeURIComponent(walletAddress.value)}`);
+      const res = await apiFetch(`/api/solana-rpc?wallet=${encodeURIComponent(walletAddress.value)}`);
       const contentType = res.headers.get('content-type') || '';
       if (res.ok && contentType.includes('application/json')) {
         const d = await res.json();
@@ -253,87 +253,46 @@ export const useProtocolStore = defineStore('protocol', () => {
   async function fetchSovBasket(depositUsdc = 1000) {
     loadingSov.value = true;
     try {
-      const res = await fetch(`/api/sov-basket?depositUsdc=${encodeURIComponent(depositUsdc)}`);
-      const contentType = res.headers.get('content-type') || '';
-      if (res.ok && contentType.includes('application/json')) {
-        sovBasket.value = await res.json();
-        return sovBasket.value;
-      }
-    } catch {
-      // Fall through to deterministic local calculation
+      const depositNum = Math.max(0, Number(depositUsdc) || 1000);
+      const depositMicroUsdc = Math.round(depositNum * MICRO_USDC_PER_USD);
+      const effectiveAssets = resolveEffectiveWeights(SOV_ASSETS);
+      const fallback = {
+        symbol: 'iTFX',
+        model: 'Ray Dalio All-Weather Risk Parity',
+        dataMode: 'architecture-preview',
+        asOfTsMs: Date.now(),
+        mgmtFeeBps: ITFX_MGMT_FEE_BPS,
+        driftBandBps: DRIFT_BAND_BPS,
+        usdcBufferTargetBps: USDC_BUFFER_TARGET_BPS,
+        spacexGateOpen: false,
+        assets: effectiveAssets,
+        marketRef: { btcUsd: null, solUsd: null },
+        revenueSplit: { burnBps: 5000, sovReserveBps: 3500, opsBps: 1500 },
+        nettingExample: computeInternalNetting({
+          inflowsMicroUsdc: depositMicroUsdc,
+          outflowsMicroUsdc: Math.floor(depositMicroUsdc * 0.4),
+          bufferMicroUsdc: 50_000 * MICRO_USDC_PER_USD,
+        }),
+        rebalancePreview: computeCashFlowRebalance({
+          depositMicroUsdc,
+          currentHoldingsMicroUsdc: {},
+          assets: SOV_ASSETS,
+        }),
+      };
+      sovBasket.value = fallback;
+      return fallback;
     } finally {
       loadingSov.value = false;
     }
-
-    // Deterministic local fallback for vite dev
-    const depositNum = Math.max(0, Number(depositUsdc) || 1000);
-    const depositMicroUsdc = Math.round(depositNum * MICRO_USDC_PER_USD);
-    const effectiveAssets = resolveEffectiveWeights(SOV_ASSETS);
-    const fallback = {
-      symbol: 'iTFX',
-      model: 'Ray Dalio All-Weather Risk Parity',
-      dataMode: 'architecture-preview',
-      asOfTsMs: Date.now(),
-      mgmtFeeBps: ITFX_MGMT_FEE_BPS,
-      driftBandBps: DRIFT_BAND_BPS,
-      usdcBufferTargetBps: USDC_BUFFER_TARGET_BPS,
-      spacexGateOpen: false,
-      assets: effectiveAssets,
-      marketRef: { btcUsd: null, solUsd: null },
-      revenueSplit: { burnBps: 5000, sovReserveBps: 3500, opsBps: 1500 },
-      nettingExample: computeInternalNetting({
-        inflowsMicroUsdc: depositMicroUsdc,
-        outflowsMicroUsdc: Math.floor(depositMicroUsdc * 0.4),
-        bufferMicroUsdc: 50_000 * MICRO_USDC_PER_USD,
-      }),
-      rebalancePreview: computeCashFlowRebalance({
-        depositMicroUsdc,
-        currentHoldingsMicroUsdc: {},
-        assets: SOV_ASSETS,
-      }),
-    };
-    sovBasket.value = fallback;
-    return fallback;
   }
 
-  async function fetchAgents(sort = 'score') {
-    loadingAgents.value = true;
-    try {
-      const res = await fetch(`/api/agents?sort=${encodeURIComponent(sort)}`);
-      const contentType = res.headers.get('content-type') || '';
-      if (res.ok && contentType.includes('application/json')) {
-        const d = await res.json();
-        agentLeaderboard.value = Array.isArray(d.vaults) ? d.vaults : [];
-        protocolFees.value = d.protocolFees || null;
-        return d;
-      }
-    } catch {
-      // Ignore offline API in local vite dev
-    } finally {
-      loadingAgents.value = false;
-    }
+  async function fetchAgents(_sort = 'score') {
+    loadingAgents.value = false;
     return null;
   }
 
   async function requestDcaQuote({ amountUsdc = 100, tranches = 4, frequency = 'weekly', target = 'iTFX' } = {}) {
     const hasTfxTier = feeTier.value.flowFeeBps === 5;
-    try {
-      const qs = new URLSearchParams({
-        amountUsdc: String(amountUsdc),
-        tranches: String(tranches),
-        frequency: String(frequency),
-        target: String(target),
-        hasTfxTier: String(hasTfxTier),
-      }).toString();
-      const res = await fetch(`/api/dca-quote?${qs}`);
-      const contentType = res.headers.get('content-type') || '';
-      if (res.ok && contentType.includes('application/json')) {
-        return await res.json();
-      }
-    } catch {
-      // Deterministic local fallback
-    }
-
     const totalMicroUsdc = Math.round((Number(amountUsdc) || 100) * MICRO_USDC_PER_USD);
     const n = Math.max(1, Math.min(52, Math.trunc(Number(tranches) || 4)));
     const baseTrancheMicro = Math.floor(totalMicroUsdc / n);
