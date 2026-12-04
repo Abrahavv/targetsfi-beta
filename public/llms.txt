@@ -1,43 +1,27 @@
-# TargetsFi — Quantitative Execution & Risk Terminal on Solana (Phoenix CLOB)
+# TargetsFi — Institutional Execution, Portfolio & Quant Terminal on Solana (Phoenix CLOB)
 
-> Non-custodial target-driven perpetuals (`Targets Perp`, `/perp`), beta-neutral statistical arbitrage (`Market Delta`, `/delta`), exit-ladder planning (`/stonks`), verified on-chain journaling (`/trading-journal`), and microstructure liquidity intelligence powered by Rust (`targetsfi-quant` + `targetsfi-wasm` + `targetsfi-api`) over Phoenix Perps (`@ellipsis-labs/rise`).
+> Non-custodial perpetuals execution (`/perp`), live multi-subaccount portfolio & Ghost Mode auditing (`/portfolio`), beta-neutral statistical arbitrage (`/delta`), L2 liquidity wall intelligence (`/liquidity-heatmap`), verified on-chain trade journaling (`/trading-journal`), spot accumulation targets (`/targets-spot`), Jupiter Trigger exit ladders (`/stonks`), and Rust WASM risk calculators powered by `targetsfi-quant` + `targetsfi-wasm` + `targetsfi-api` over Phoenix Perps (`@ellipsis-labs/rise`) and Zero-Trust Helius RPC (`/api/rpc`).
 
-## Agent Execution Protocol (Zero Custody & Flight Attribution)
-- Autonomous agents interact with TargetsFi via deterministic JSON contracts and sign transactions locally using their own Solana keypair or Phoenix Trader PDA (`subaccountIndex = 0` cross or `subaccountIndex = 1` isolated). Private keys never touch TargetsFi servers.
-- Client transactions built through `@ellipsis-labs/rise` wrap market orders with `wrapInstructionWithFlight` using the configured Phoenix `Flight` builder authority when routing on-chain orders, attributing builder bps directly inside Phoenix without custom smart contracts.
+## Agent & Client Execution Protocol (Zero Custody & Flight Attribution)
+- Users and autonomous agents sign all transactions client-side with their own Solana keypair / Wallet Standard provider into native Phoenix Trader PDAs (`subaccountIndex = 0` cross or `subaccountIndex > 0` isolated). Zero custom smart contracts, zero protocol custody.
+- Every transaction passes through `assertTransactionSafety` (`SolanaWalletService.js`): enforces `feePayer === signer`, blocks top-level `SystemProgram` transfers, restricts instructions to official Phoenix/SPL Program IDs, and runs mandatory V0 RPC pre-flight simulation (`unitsConsumed * 1.25` + p75 priority fees).
+- Executable legs wrap with `flight.wrapInstructionWithFlight` (`PHOENIX_BUILDER_AUTHORITY = 332xM3WW4ekckVhgLpRExdxoLw9byXgLtN8LNZVV4Uxt`, `2 bps`, `BuilderStatePDA = 91WXQNPPXqoqGgsZXAhcGT7oDoFFEZSxSgHHUrVhfdve`).
 
-## Primary Agent Endpoints (`targetsfi-api`)
+## Application Routes
+- `/home` — Split 50/50 Obsidian Institutional Command Center with live `SOL-PERP` WebSocket L2 depth ladder, OBI gauge, 5m CVD, and symmetrical Bento module suite.
+- `/perp` — Single-asset perpetuals terminal: 1-Tx Atomic V0 Bracket (`ComputeBudget` + `ConditionalOrders` init + `FOK`/`Maker` Entry + native OCO `TP`/`SL`), Favorites ribbon, L2 VWAP impact walk, and Rust WASM Daily Loss Lock.
+- `/portfolio` — Live Phoenix Perps Portfolio: `Value` / `Cumulative PnL` / `Daily PnL` curves (`1D`–`All`), multi-subaccount Margin Health & Exposure Breakdown, active `TP`/`SL` orders, 1-click `ReduceOnly` close, and read-only **Ghost Mode** (`/portfolio?ghost=<WALLET>`).
+- `/delta` — Dual-leg statistical arbitrage (`SOL/ETH`, `BTC/GOLD`, `NVDA/QQQ`, `SPCX/TSLA`, `HYPE/SOL`) with OLS beta, Ornstein-Uhlenbeck half-life, Hurst filter (`H < 0.50`), fail-closed Net-of-Cost Edge Gate, and 1-click Delta Rebalance.
+- `/liquidity-heatmap` — Real-time L2 Bid/Ask liquidity density & walls with direct routing to `/perp` and `/delta`.
+- `/trading-journal` — Paginated V2 Phoenix CLOB fill sync (`nextCursor`), TWAP closed-trade aggregation, exact entry/exit VWAP reconstruction, and Rust WASM Profit Factor / Sharpe / Drawdown analytics (`/trading-journal?wallet=<WALLET>`).
+- `/targets-spot` — Spot accumulation targets powered by live `Tokens.xyz` pricing (`/api/tokens`).
+- `/stonks` — Solana spot take-profit exit ladders with Jupiter Trigger integration.
 
-- `GET /api/v1/agent/market-delta/:symbol`
-  Returns live Phoenix CLOB actual market delta telemetry for `:symbol` (e.g., `SOL`, `BTC`, `ETH`, `HYPE`, `GOLD`, `NVDA`):
-  - `best_bid`, `best_ask`, `mid_px`, `spread_bps`
-  - `obi_top5` / `obi_top10`: live L2 Order Book Imbalance (`[-1.0, 1.0]`)
-  - `cvd_1m_usd`, `cvd_5m_usd`, `cvd_session_usd`: Cumulative Volume Delta computed directly from executed Phoenix fills (`GET /v1/trades/{symbol}/fills`)
-  - `flow_bias`: `"BUY_PRESSURE" | "SELL_PRESSURE" | "BALANCED"`
-  - `funding_apr_pct`: annualized funding drag
-
-- `POST /api/v1/agent/build-target-order`
-  Evaluates a single-asset Targets Perp order against the fail-closed Risk Gate (`max_daily_loss_usd`, `daily_target_usd` goal lock, L2 VWAP slippage check, and pre-liquidation SL guard) and outputs deterministic integer parameters:
-  - `risk_gate_passed`: boolean (`false` with `gate_reason` if daily drawdown lock or daily goal lock triggers)
-  - `base_lots`, `entry_ticks`, `fok_limit_ticks`, `sl_ticks`
-  - `tp_ladder`: 3-tier `ReduceOnly` ladder (`TP1` 40%, `TP2` 40%, `TP3` 20%) preserving exact lot conservation
-  - `flight_fee_bps` and net PnL estimates after Phoenix taker fees + Flight fee
-
-- `GET /api/v1/agent/trader-score/:wallet`
-  Queries Phoenix on-chain fills (`/v1/trader/{authority}/trades-history`) and evaluates trader performance (win rate, profit factor, realized PnL, Sharpe/drawdown tier).
-
-- `GET /api/v1/agent/opportunities`
-  Evaluates all 5 curated cross-asset pairs (`SOL/ETH`, `BTC/GOLD`, `NVDA/QQQ`, `SPCX/TSLA`, `HYPE/SOL`) through the fail-closed Stat-Arb gate (`|Z| >= 1.5`, `Hurst < 0.50`, OU `half_life_hours <= 30`, `net_edge_est_bps > 0`).
-
-- `POST /api/v1/agent/evaluate-pair`
-  Computes L2 VWAP impact, integer `base_lots`, `fok_limit_ticks`, `sl_ticks`, `net_tp_pnl_usd`, `net_sl_pnl_usd`, and `rr_ratio` for a candidate Market Delta pair trade (`allow_override: false` by default).
-
-- `GET /api/v1/liquidity/:symbol`
-  Returns real Phoenix/CLOB resting L2 walls, leverage liquidation pools, and 200-bin liquidation density for `BTC`, `ETH`, `SOL`, `HYPE`.
-
-- `POST /api/v1/tx/simulate`
-  Pre-flight simulates base64 `VersionedTransaction` against Solana Mainnet/Devnet (`sigVerify: false`, `replaceRecentBlockhash: true`) returning `units_consumed` and program logs before signing.
-
-## On-Chain Phoenix Construction (`@ellipsis-labs/rise`)
-- Deposit USDC directly into the user's Phoenix Trader PDA via `client.ixs.buildDepositFunds` (`1:1 Ember USDC`, zero protocol custody).
-- Execute target orders atomically in 1 `VersionedTransaction` (`buildPlaceMarketOrderIx` wrapped with `wrapInstructionWithFlight` + `ReduceOnly` TP ladder via `buildPlaceMultiLimitOrderV2Ix` + conditional SL via `buildPlacePositionConditionalOrder`).
+## Serverless & Rust Agent Endpoints
+- `POST /api/rpc` — Zero-Trust Helius Mainnet JSON-RPC 2.0 proxy (16-method allowlist, batch `<= 5`, `<= 64 KB`, server-only `HELIUS_API_KEY`).
+- `GET /api/solana-rpc?wallet=<PUBKEY>` — Read-only SOL, SPL Token, and Token-2022 balance auditor.
+- `GET /api/wallet-pnl?wallet=<PUBKEY>` — Read-only Solana & Phoenix Perps/Flight transaction auditor and `TFX Score` (`0-100`).
+- `POST /api/helius-webhook` — Constant-time `timingSafeEqual` authenticated indexer for Phoenix Perps (`EtrnLzgb...`), Flight (`F1ight...`), and Spot fills.
+- `GET /api/v1/agent/market-delta/:symbol` (`targetsfi-api` Rust daemon) — Live L2 OBI, 1m/5m/session CVD, spread bps, and funding APR.
+- `POST /api/v1/agent/build-target-order` — Deterministic integer lot/tick target order planner via `targetsfi-quant`.
+- `GET /api/v1/agent/opportunities` — Multi-pair cointegration, Z-score, Hurst, and net-edge scanner.

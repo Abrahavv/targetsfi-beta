@@ -9,10 +9,10 @@
       <div class="px-5 py-4 border-b border-white/[0.08] flex items-center justify-between">
         <div>
           <h3 class="text-sm font-bold text-white tracking-tight">
-            {{ protocolStore.walletAddress ? 'Solana Wallet Conectada' : 'Connect a wallet on Solana' }}
+            {{ protocolStore.walletAddress ? 'Solana Wallet Connected' : 'Connect a wallet on Solana' }}
           </h3>
           <p class="text-[11px] text-zinc-400 mt-0.5">
-            {{ protocolStore.walletAddress ? '100% Autocustodia · Solana Mainnet' : 'Solana Wallet Standard · 100% Non-Custodial' }}
+            {{ protocolStore.walletAddress ? '100% Non-Custodial · Solana Mainnet' : 'Solana Wallet Standard · 100% Non-Custodial' }}
           </p>
         </div>
         <button
@@ -44,7 +44,7 @@
             @click="copyAddress"
             class="h-9 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.08] text-xs font-semibold text-zinc-200 transition-colors"
           >
-            {{ copied ? 'Copiado ✓' : 'Copiar Address' }}
+            {{ copied ? 'Copied ✓' : 'Copy Address' }}
           </button>
           <a
             :href="`https://solscan.io/account/${protocolStore.walletAddress}`"

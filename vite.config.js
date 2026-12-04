@@ -100,6 +100,7 @@ function localApiGuardPlugin() {
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
   const tokensXyzKey = (env.TOKENS_XYZ_API_KEY || process.env.TOKENS_XYZ_API_KEY || '').trim()
+  const heliusKey = (env.HELIUS_API_KEY || process.env.HELIUS_API_KEY || '').trim()
 
   return {
   plugins: [
@@ -110,6 +111,9 @@ export default defineConfig(({ mode }) => {
       registerType: 'autoUpdate',
       devOptions: { enabled: false },
       selfDestroying: false,
+      workbox: {
+        globIgnores: ['**/html2pdf-*.js', '**/xlsx-*.js'],
+      },
       includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'masked-icon.svg'],
       manifest: {
         name: 'TargetsFi App',
@@ -167,6 +171,11 @@ export default defineConfig(({ mode }) => {
             }
           })
         },
+      },
+      '/api/rpc': {
+        target: heliusKey ? 'https://mainnet.helius-rpc.com' : 'https://solana-rpc.publicnode.com',
+        changeOrigin: true,
+        rewrite: () => (heliusKey ? `/?api-key=${encodeURIComponent(heliusKey)}` : '/'),
       },
       '/api/tokens': {
         target: 'https://api.tokens.xyz/v1',

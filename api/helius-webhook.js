@@ -3,8 +3,17 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { dbQuery, isDbConfigured } from './_lib/db.js';
 
 export const PHOENIX_PROGRAM_ID = 'PhoeNiXZ8ByJGLkxNfZRnkUfjvmuYqLR89jjFHGqdXY';
+export const PHOENIX_PERP_PROGRAM_ID = 'EtrnLzgbS7nMMy5fbD42kXiUzGg8XQzJ972Xtk1cjWih';
+export const PHOENIX_FLIGHT_PROGRAM_ID = 'F1ightu9cujFYo34k9CabifLrJT8qzfDVM2Q7BqhJn2W';
+const PHOENIX_PROGRAM_IDS = new Set([
+  PHOENIX_PROGRAM_ID,
+  PHOENIX_PERP_PROGRAM_ID,
+  PHOENIX_FLIGHT_PROGRAM_ID,
+]);
 export const USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 const BASE58_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+const SIGNATURE_RE = /^[1-9A-HJ-NP-Za-km-z]{64,96}$/;
+const MAX_WEBHOOK_BYTES = 262_144;
 const BURN_DEST_ADDRESS = '1nc1nerator11111111111111111111111111111111';
 
 function sha256Buffer(value) {
@@ -30,7 +39,9 @@ function resolveIsoTimestamp(rawTs) {
 export function classifyHeliusEvent(evt, config = {}) {
   if (!evt || typeof evt !== 'object') return { burn: null, fill: null };
 
-  const signature = typeof evt.signature === 'string' && evt.signature.trim() ? evt.signature.trim() : null;
+  const signature = typeof evt.signature === 'string' && SIGNATURE_RE.test(evt.signature.trim())
+    ? evt.signature.trim()
+    : null;
   if (!signature) return { burn: null, fill: null };
 
   const slot = Number.isFinite(Number(evt.slot)) && Number(evt.slot) >= 0 ? Math.trunc(Number(evt.slot)) : 0;
@@ -77,8 +88,8 @@ export function classifyHeliusEvent(evt, config = {}) {
   const accountData = Array.isArray(evt.accountData) ? evt.accountData : [];
   const touchesPhoenix =
     evt.source === 'PHOENIX' ||
-    instructions.some((ix) => ix?.programId === PHOENIX_PROGRAM_ID) ||
-    accountData.some((acc) => acc?.account === PHOENIX_PROGRAM_ID);
+    instructions.some((ix) => PHOENIX_PROGRAM_IDS.has(ix?.programId)) ||
+    accountData.some((acc) => PHOENIX_PROGRAM_IDS.has(acc?.account));
   const hasValidVaultPda = typeof evt.vaultPda === 'string' && BASE58_RE.test(evt.vaultPda);
 
   if (touchesPhoenix || hasValidVaultPda) {
@@ -103,7 +114,7 @@ export function classifyHeliusEvent(evt, config = {}) {
     fill = {
       signature,
       vault_pda: vaultPda,
-      market: typeof evt.market === 'string' && evt.market.trim() ? evt.market.trim() : 'SOL/USDC',
+      market: typeof evt.market === 'string' && evt.market.trim() ? evt.market.trim().slice(0, 32) : 'SOL/USDC',
       side: Number(evt.side) === -1 || evt.side === 'sell' ? -1 : 1,
       notional_usdc_micro: notionalUsdcMicro,
       pnl_usdc_micro: pnlUsdcMicro,
@@ -131,6 +142,11 @@ export default async function handler(req, res) {
   const authHeader = req.headers?.authorization || req.headers?.Authorization || '';
   if (!isSecretMatch(secret.trim(), authHeader)) {
     return res.status(401).json({ error: 'Unauthorized' });
+  }
+
+  const rawSize = Buffer.byteLength(typeof req.body === 'string' ? req.body : JSON.stringify(req.body || []), 'utf8');
+  if (rawSize > MAX_WEBHOOK_BYTES) {
+    return res.status(413).json({ error: 'Webhook payload too large' });
   }
 
   const events = req.body;

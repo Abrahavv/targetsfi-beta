@@ -21,7 +21,7 @@
 
 ### Phoenix Flight Builder Attribution (Oficial)
 - [x] `flight.wrapInstructionWithFlight` integrado en `PhoenixNativeService.js`.
-- [ ] **P0:** Verificar en Solscan Mainnet (firmando con una wallet distinta a `PHOENIX_BUILDER_AUTHORITY`) que la CPI de Flight atribuye volumen y `feeBpsOverride` correctamente.
+- [x] **P0 — Verificar en Solscan Mainnet:** `BuilderStatePDA` (`91WXQNPPXqoqGgsZXAhcGT7oDoFFEZSxSgHHUrVhfdve`) inicializado on-chain y ejecuciones Mainnet verificadas (`5Uz5VqQA...`, `477rkasL...`, `2fTpBHZe...`).
 - [x] **P1:** Desglose transparente de costos en ticket (`Phoenix Taker/Maker + Flight bps = Costo Total`).
 
 ### Flujo de Fondos Nativo Phoenix (Sin PDAs propios)
@@ -108,8 +108,8 @@
 
 ## 6. Pruebas de Propiedades, Invariantes Formales & Blindaje Total del Router Phoenix
 
-**Documento de demostraciones formales:** [PHOENIX_ROUTER_PROOFS.md](PHOENIX_ROUTER_PROOFS.md)  
-**Suite ejecutable (`19/19` passing en `npm test`):** [tests/router-properties.test.mjs](tests/router-properties.test.mjs) + [tests/targetsfi.test.mjs](tests/targetsfi.test.mjs)
+**Documento de demostraciones formales:** [PHOENIX_ROUTER_PROOFS.md](PHOENIX_ROUTER_PROOFS.md) · [AUDIT_REPORT.md](AUDIT_REPORT.md)  
+**Suite ejecutable (`23/23` JS + `15/15` Rust passing en `npm run verify` & `cargo test --workspace`):** [tests/router-properties.test.mjs](tests/router-properties.test.mjs) + [tests/summit-invariants.test.mjs](tests/summit-invariants.test.mjs) + [tests/targetsfi.test.mjs](tests/targetsfi.test.mjs)
 
 ### Invariantes Formales Demostrados (I-1 a I-6)
 - [x] **I-1 Seguridad Fail-Closed:** `assertTransactionSafety` valida `feePayer === connectedWallet`, bloquea `SystemProgram` top-level y restringe cada instrucción al allowlist (`ComputeBudget`, `Memo`, `PhoenixPerp`, `Flight`, y `SPL/ATA/Ember` solo con `allowSplToken: true`). Aplicado en `/perp`, `/delta` (`TargetBox.vue`), `GlobalFundsModal.vue`, `activateVirginUserReferral` y `buildRegisterFlightBuilderTx`.
@@ -147,4 +147,4 @@
 
 ### Acción Única en Mainnet para Activar Cobro de Comisiones al 100%
 - [x] **P0 — Inicializar `BuilderStatePDA` (1 sola vez en la vida):** activado en Mainnet por `332xM3WW4ekckVhgLpRExdxoLw9byXgLtN8LNZVV4Uxt` (`91WXQNPPXqoqGgsZXAhcGT7oDoFFEZSxSgHHUrVhfdve` en `F1ight...`).
-- [x] **P0 — Renovar `VITE_SOLANA_RPC_URL` en `.env` / Vercel:** actualizada con API key de Helius operativa (HTTP 200).
+- [x] **P0 — Migrar key de Helius a `HELIUS_API_KEY` server-only (`/api/rpc`):** eliminada `VITE_SOLANA_RPC_URL` del bundle público y añadido escáner automático anti-leak sobre `dist/assets/*.js`.

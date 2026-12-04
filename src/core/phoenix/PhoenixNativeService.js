@@ -43,7 +43,9 @@ export const PHOENIX_EMBER_PROGRAM_ID = 'EMBERpYNE6ehWmXymZZS2skiFmCa9V5dp14e1id
 export const PUBLIC_FALLBACK_RPC_URL = 'https://solana-rpc.publicnode.com'
 export const MAINNET_RPC_URL = (
   import.meta.env?.VITE_SOLANA_RPC_URL ||
-  PUBLIC_FALLBACK_RPC_URL
+  (typeof window !== 'undefined' && window.location?.origin
+    ? `${window.location.origin}/api/rpc`
+    : PUBLIC_FALLBACK_RPC_URL)
 ).trim()
 export const PHOENIX_ALT_ADDRESSES = String(import.meta.env?.VITE_PHOENIX_ALT_ADDRESSES || '')
   .split(',')

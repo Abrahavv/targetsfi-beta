@@ -2,7 +2,44 @@
   <section id="targets-perp" class="min-h-screen w-full bg-[#090B0F] text-white pb-24 md:pb-10">
     <div class="max-w-[1680px] mx-auto px-2.5 pt-2 space-y-2">
 
-      <!-- 1. Market Ticker, Symbol Selector Dropdown & Live 24h Stats Bar (Phoenix Trade Style, Favorites Ribbon Disabled) -->
+      <!-- 0. Compact Favorites Ribbon (Phoenix Trade Style) -->
+      <div
+        v-if="favoriteMarketRows.length > 0"
+        class="rounded-xl bg-[#10131A]/90 border border-white/[0.07] px-3 py-1.5 flex items-center gap-2 overflow-x-auto no-scrollbar"
+      >
+        <button
+          type="button"
+          @click="openMarketPicker('favorites')"
+          class="flex items-center gap-1 text-[11px] font-semibold text-zinc-400 hover:text-amber-300 transition-colors shrink-0 pr-1.5 border-r border-white/[0.08]"
+          title="Manage Favorites"
+        >
+          <span class="text-amber-400">★</span>
+          <span>Favorites</span>
+        </button>
+
+        <button
+          v-for="m in favoriteMarketRows"
+          :key="`fav_${m.symbol}`"
+          type="button"
+          @click="selectSymbol(m.symbol)"
+          class="flex items-center gap-1.5 px-2 py-0.5 rounded-lg text-[11px] font-mono tabular-nums transition-colors shrink-0 border"
+          :class="normalizeSymKey(m.symbol) === normalizeSymKey(selectedSymbol)
+            ? 'bg-white/[0.1] border-white/[0.2] text-white font-bold'
+            : 'bg-transparent border-transparent text-zinc-300 hover:bg-white/[0.05] hover:text-white'"
+        >
+          <CoinIcon :symbol="m.symbol" size-class="w-3.5 h-3.5" />
+          <span class="font-sans font-semibold">{{ m.symbol }}</span>
+          <span
+            v-if="m.priceUsd > 0"
+            class="text-[10.5px] font-semibold"
+            :class="(m.change24hPct || 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'"
+          >
+            {{ (m.change24hPct || 0) >= 0 ? '+' : '' }}{{ (m.change24hPct || 0).toFixed(2) }}%
+          </span>
+        </button>
+      </div>
+
+      <!-- 1. Market Ticker, Symbol Selector Dropdown & Live 24h Stats Bar -->
       <header class="rounded-xl bg-[#10131A] border border-white/[0.08] px-3.5 py-2 flex flex-wrap items-center justify-between gap-3 relative z-30">
         <!-- Left: Star + Symbol Switcher + Max Leverage -->
         <div class="flex items-center gap-2 relative" ref="marketPickerWrap">
@@ -527,7 +564,14 @@
                         <span class="w-1 h-7 rounded-full" :class="pos.side === 'LONG' ? 'bg-emerald-400' : 'bg-rose-400'"></span>
                         <div>
                           <div class="flex items-center gap-1.5">
-                            <span class="font-bold text-white">{{ pos.symbol }}-PERP</span>
+                            <button
+                              type="button"
+                              @click="selectSymbol(pos.symbol)"
+                              :title="`Open chart for ${pos.symbol}`"
+                              class="font-bold text-white hover:text-blue-400 transition-colors cursor-pointer text-left"
+                            >
+                              {{ pos.symbol }}-PERP
+                            </button>
                             <span class="px-1.5 py-0.5 rounded text-[9.5px] font-bold" :class="pos.side === 'LONG' ? 'bg-emerald-500/15 text-emerald-300' : 'bg-rose-500/15 text-rose-300'">
                               {{ pos.side }}
                             </span>
@@ -633,7 +677,16 @@
                     :key="ord.id || ord.orderSequenceNumber || oIdx"
                     class="hover:bg-white/[0.02] transition-colors"
                   >
-                    <td class="py-2.5 pl-4 pr-3 font-bold text-white">{{ ord.symbol || selectedSymbol }}-PERP</td>
+                    <td class="py-2.5 pl-4 pr-3">
+                      <button
+                        type="button"
+                        @click="selectSymbol(ord.symbol || selectedSymbol)"
+                        :title="`Open chart for ${ord.symbol || selectedSymbol}`"
+                        class="font-bold text-white hover:text-blue-400 transition-colors cursor-pointer"
+                      >
+                        {{ ord.symbol || selectedSymbol }}-PERP
+                      </button>
+                    </td>
                     <td class="py-2.5 px-3">
                       <span
                         class="px-2 py-0.5 rounded-md text-[10px] font-sans font-bold border"
@@ -1239,7 +1292,9 @@ function toggleFavorite(sym) {
 function selectSymbol(sym) {
   const clean = String(sym || '').trim()
   if (!clean) return
-  selectedSymbol.value = clean
+  const key = normalizeSymKey(clean)
+  const matched = markets.value.find((m) => normalizeSymKey(m.symbol) === key)
+  selectedSymbol.value = matched ? matched.symbol : clean
   showMarketPicker.value = false
 }
 

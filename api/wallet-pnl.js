@@ -4,7 +4,11 @@
 
 const BASE58_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
-const PHOENIX_PROGRAM = 'PhoeNiXZ8ByJGLkxNfZRnkUfjvmuYqLR89jjFHGqdXY';
+const PHOENIX_PROGRAM_IDS = new Set([
+  'PhoeNiXZ8ByJGLkxNfZRnkUfjvmuYqLR89jjFHGqdXY',
+  'EtrnLzgbS7nMMy5fbD42kXiUzGg8XQzJ972Xtk1cjWih',
+  'F1ightu9cujFYo34k9CabifLrJT8qzfDVM2Q7BqhJn2W',
+]);
 const LAMPORTS_PER_SOL = 1_000_000_000;
 
 function computeTfxScore({ winRatePct, sharpe, maxDdPct, verifiedTrades, phoenixTrades }) {
@@ -25,7 +29,7 @@ function analyzeHeliusTransactions(wallet, txs) {
     if (!tx || tx.transactionError) continue;
     const isPhoenix =
       tx.source === 'PHOENIX' ||
-      (Array.isArray(tx.instructions) && tx.instructions.some((ix) => ix?.programId === PHOENIX_PROGRAM));
+      (Array.isArray(tx.instructions) && tx.instructions.some((ix) => PHOENIX_PROGRAM_IDS.has(ix?.programId)));
     const isSwap = tx.type === 'SWAP' || isPhoenix;
     if (!isSwap) continue;
 
@@ -127,7 +131,7 @@ export default async function handler(req, res) {
 
   const rawWallet = req.query?.wallet;
   if (typeof rawWallet !== 'string' || !BASE58_RE.test(rawWallet.trim())) {
-    return res.status(400).json({ error: 'Dirección Solana inválida (Base58 requerido)' });
+    return res.status(400).json({ error: 'Invalid Solana wallet address (Base58 required)' });
   }
   const wallet = rawWallet.trim();
   const heliusKey = process.env.HELIUS_API_KEY ? String(process.env.HELIUS_API_KEY).trim() : '';
@@ -137,7 +141,7 @@ export default async function handler(req, res) {
 
   try {
     const rpcUrl = heliusKey
-      ? `https://mainnet.helius-rpc.com/?api-key=${heliusKey}`
+      ? `https://mainnet.helius-rpc.com/?api-key=${encodeURIComponent(heliusKey)}`
       : 'https://api.mainnet-beta.solana.com';
 
     const balRes = await rpcCall(rpcUrl, 'getBalance', [wallet, { commitment: 'confirmed' }], controller.signal);

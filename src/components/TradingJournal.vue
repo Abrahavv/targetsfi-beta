@@ -171,7 +171,7 @@
       </div>
       <div class="bg-dark-card border border-white/5 p-3 rounded-xl shadow-lg relative overflow-hidden group">
         <p class="text-white/50 text-[10px] tracking-widest uppercase font-bold mb-1">Return / PnL</p>
-        <div class="text-lg lg:text-2xl font-mono font-bold" :class="netPnl >= 0 ? 'text-c-green' : 'text-c-red'">{{ netPnl >= 0 ? '+' : '' }}${{ Math.abs(netPnl).toFixed(2) }}</div>
+        <div class="text-lg lg:text-2xl font-mono font-bold" :class="netPnl >= 0 ? 'text-c-green' : 'text-c-red'">{{ netPnl >= 0 ? '+' : '-' }}${{ Math.abs(netPnl).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) }}</div>
       </div>
       <div class="bg-dark-card border border-white/5 p-3 rounded-xl shadow-lg relative overflow-hidden group col-span-2 sm:col-span-1">
         <p class="text-white/50 text-[10px] tracking-widest uppercase font-bold mb-1">Max Drawdown</p>
@@ -322,7 +322,7 @@
             <div>
               <p class="text-[9px] font-black uppercase tracking-[0.2em] text-white/70 mb-1">Equity Curve</p>
               <p class="text-xl font-black font-mono" :class="netPnl >= 0 ? 'text-[#00EB9D]' : 'text-[#EB3434]'">
-                {{ netPnl >= 0 ? '+' : '' }}${{ Math.abs(netPnl).toFixed(0) }}
+                {{ netPnl >= 0 ? '+' : '-' }}${{ Math.abs(netPnl).toLocaleString('en-US', { maximumFractionDigits: 0 }) }}
               </p>
             </div>
             <span class="text-[10px] font-bold px-2 py-1 rounded-lg"
@@ -666,12 +666,14 @@
 
 <script setup>
 import { ref, computed, onMounted, nextTick, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import Chart from 'chart.js/auto'
 import { fetchPhoenixWalletJournalSync } from '../core/phoenix/PhoenixPairEngine.js'
 import { rustApi } from '../core/rust/targetsfiBridge.js'
 import { useProtocolStore } from '../stores/protocol.js'
 
 const protocolStore = useProtocolStore()
+const route = useRoute()
 
 const trades = ref([])
 const showModal = ref(false)
@@ -683,6 +685,17 @@ const phoenixWalletInput = ref('')
 const scanningPhoenix = ref(false)
 const phoenixScanStatus = ref('')
 const phoenixScanError = ref(false)
+const BASE_EQUITY_KEY = 'tfx_journal_base_equity_usd'
+const syncedBaseEquity = ref(
+  (() => {
+    try {
+      const saved = Number(localStorage.getItem(BASE_EQUITY_KEY))
+      return Number.isFinite(saved) && saved > 0 ? saved : null
+    } catch {
+      return null
+    }
+  })(),
+)
 
 async function scanPhoenixWallet() {
   phoenixScanStatus.value = ''
@@ -699,6 +712,16 @@ async function scanPhoenixWallet() {
     // 1. Native Read-Only Phoenix Perps CLOB Sync (`@ellipsis-labs/rise`, auth: false)
     const phxSync = await fetchPhoenixWalletJournalSync(addr)
     let importedCount = 0
+
+    // Derive starting equity for drawdown/equity charts from live Phoenix equity
+    const impliedStartEquity = phxSync.equityUsd > 0
+      ? Math.max(phxSync.equityUsd - phxSync.netPnlUsd, phxSync.equityUsd * 0.25, 100)
+      : null
+    syncedBaseEquity.value = impliedStartEquity
+    try {
+      if (impliedStartEquity) localStorage.setItem(BASE_EQUITY_KEY, String(impliedStartEquity))
+      else localStorage.removeItem(BASE_EQUITY_KEY)
+    } catch {}
 
     // Replace previous on-chain synced trades so switching wallets shows only the scanned wallet's real data
     const manualTrades = trades.value.filter((t) => t.source !== 'phoenix-clob')
@@ -733,10 +756,13 @@ async function scanPhoenixWallet() {
       .catch(() => null)
 
     const pfTxt = rustMetrics ? ` · PF ${rustMetrics.profit_factor.toFixed(2)}` : ''
-    if (phxSync.phoenixTradesCount > 0 || phxSync.initialized) {
+    const fmtUsd = (n) => `${n < 0 ? '-' : ''}$${Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+    const fillsSuffix = phxSync.truncated ? `${phxSync.rawFillsCount}+ fills` : `${phxSync.rawFillsCount || 0} fills`
+    if (phxSync.phoenixTradesCount > 0 || phxSync.rawFillsCount > 0 || phxSync.initialized) {
       phoenixScanStatus.value =
         `Phoenix Perps (${addr.slice(0, 4)}…${addr.slice(-4)}) · PDA ${phxSync.traderAccount.slice(0, 4)}…${phxSync.traderAccount.slice(-4)} · ` +
-        `${phxSync.phoenixTradesCount} fills (${importedCount} nuevos importados) · Equity $${phxSync.equityUsd.toFixed(2)} · PnL $${phxSync.netPnlUsd.toFixed(2)}${pfTxt}`
+        `${importedCount} closed trades (${fillsSuffix}) · Equity ${fmtUsd(phxSync.equityUsd)} · ` +
+        `Realized ${fmtUsd(phxSync.netPnlUsd)} · uPnL ${fmtUsd(phxSync.unrealizedPnlUsd || 0)} · Funding ${fmtUsd(phxSync.accumulatedFundingUsd || 0)}${pfTxt}`
       return
     }
 
@@ -1081,6 +1107,12 @@ onMounted(() => {
    trades.value = []
    applyJournalDraft()
 
+   const queryWallet = String(route.query.wallet || '').trim()
+   if (PHOENIX_ADDR_RE.test(queryWallet)) {
+     phoenixWalletInput.value = queryWallet
+     scanPhoenixWallet()
+   }
+
    nextTick(() => { renderRadar(); renderCharts() })
 })
 
@@ -1147,7 +1179,7 @@ const sharpeRatio = computed(() => {
 })
 
 const maxDrawdown = computed(() => {
-   const BASE_EQUITY = 10000
+   const BASE_EQUITY = syncedBaseEquity.value && syncedBaseEquity.value > 0 ? syncedBaseEquity.value : 10000
    let peak = BASE_EQUITY
    let maxDD = 0
    
@@ -1604,7 +1636,7 @@ function _renderDrawdown() {
   const sorted = filterByPeriod([...trades.value])
     .sort((a, b) => (tradeDate(a) ?? 0) - (tradeDate(b) ?? 0))
 
-  const BASE = 10000
+  const BASE = syncedBaseEquity.value && syncedBaseEquity.value > 0 ? syncedBaseEquity.value : 10000
   let peak = BASE, balance = BASE
   const labels = [], data = []
 

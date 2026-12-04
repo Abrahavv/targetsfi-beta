@@ -1470,10 +1470,35 @@ export async function fetchMarketMicrostructure(symbol) {
 
 // ── 9. Live Phoenix Trader Account State, CancelAll & Pre-Flight Sim ──────────
 
-export async function fetchLivePhoenixAccountState(authorityAddress) {
+const phoenixCache = new Map()
+const phoenixInFlight = new Map()
+
+function cachedPhoenixFetch(key, ttlMs, fn, force = false) {
+  const now = Date.now()
+  if (!force && phoenixCache.has(key)) {
+    const entry = phoenixCache.get(key)
+    if (now < entry.expiresAt) return Promise.resolve(entry.value)
+    phoenixCache.delete(key)
+  }
+  if (!force && phoenixInFlight.has(key)) return phoenixInFlight.get(key)
+  const p = Promise.resolve()
+    .then(fn)
+    .then((val) => {
+      phoenixCache.set(key, { value: val, expiresAt: Date.now() + ttlMs })
+      return val
+    })
+    .finally(() => {
+      phoenixInFlight.delete(key)
+    })
+  phoenixInFlight.set(key, p)
+  return p
+}
+
+export async function fetchLivePhoenixAccountState(authorityAddress, { force = false } = {}) {
   const cleanAddr = String(authorityAddress || '').trim()
   if (!cleanAddr) return null
 
+  return cachedPhoenixFetch(`acct:${cleanAddr}`, 4_000, async () => {
   const client = getPhoenixClient()
   const traderAccount = await client.pda.getTraderAddress({
     authority: cleanAddr,
@@ -1485,9 +1510,7 @@ export async function fetchLivePhoenixAccountState(authorityAddress) {
   const snapRes = await client.api.traders().getTraderStateSnapshot(cleanAddr).catch(() => null)
   const snapshot = snapRes?.snapshot || null
   const isInitialized = Boolean(snapshot && snapshot.capabilities?.state !== 'uninitialized')
-  const sub = Array.isArray(snapshot?.subaccounts) && snapshot.subaccounts.length > 0
-    ? snapshot.subaccounts[0]
-    : null
+  const subaccounts = Array.isArray(snapshot?.subaccounts) ? snapshot.subaccounts : []
 
   const toUsd = (v) => {
     if (v && typeof v === 'object') {
@@ -1505,23 +1528,79 @@ export async function fetchLivePhoenixAccountState(authorityAddress) {
     return Number.isFinite(n) ? n : 0
   }
 
-  const margin = sub?.margin || {}
-  const equityUsd = toUsd(margin.portfolioValue ?? sub?.totalEquity ?? 0)
-  const freeCollateralUsd = toUsd(
-    margin.withdrawableQuoteCollateral ?? margin.effectiveCollateral ?? sub?.freeCollateral ?? 0,
-  )
-  const marginUsedUsd = toUsd(margin.initialMargin ?? sub?.initialMarginRequirement ?? 0)
-  const unrealizedPnlUsd = toUsd(margin.unrealizedPnl ?? sub?.unrealizedPnl ?? 0)
-  const marginPositions = margin.positions || {}
+  let equityUsd = 0
+  let freeCollateralUsd = 0
+  let marginUsedUsd = 0
+  let maintenanceMarginUsd = 0
+  let collateralBalanceUsd = 0
+  let isolatedCollateralUsd = 0
+  let unrealizedPnlUsd = 0
+  let accumulatedFundingUsd = 0
+  let totalExposureUsd = 0
+  let riskState = 'healthy'
+  let riskTier = 'safe'
 
   const snapExch = cachedExchangeSnapshot || (await client.api.exchange().getSnapshot().catch(() => null))
   if (snapExch) cachedExchangeSnapshot = snapExch
   const exchMkts = Array.isArray(snapExch?.markets) ? snapExch.markets : []
   const mktMetaMap = new Map(exchMkts.map((m) => [String(m.symbol || '').toUpperCase(), m]))
 
-  const openPositions = Array.isArray(sub?.positions)
-    ? sub.positions
-      .map((p) => {
+  const openPositions = []
+  const openOrders = []
+  const balances = []
+
+  for (const sub of subaccounts) {
+    const subIdx = Number(sub?.subaccountIndex ?? 0)
+    const margin = sub?.margin || {}
+    const subEq = toUsd(margin.portfolioValue ?? sub?.totalEquity ?? 0)
+    const subUpnl = toUsd(margin.unrealizedPnl ?? sub?.unrealizedPnl ?? 0)
+    const subCollateral = sub?.collateral !== undefined
+      ? Number(sub.collateral) / 1e6
+      : (toUsd(margin.effectiveCollateral ?? 0) - subUpnl)
+    const subIsolated = toUsd(margin.isolatedCollateral ?? 0)
+
+    equityUsd += subEq
+    freeCollateralUsd += toUsd(
+      margin.withdrawableQuoteCollateral ?? margin.effectiveCollateral ?? sub?.freeCollateral ?? 0,
+    )
+    marginUsedUsd += toUsd(margin.initialMargin ?? sub?.initialMarginRequirement ?? 0)
+    maintenanceMarginUsd += toUsd(margin.maintenanceMargin ?? 0)
+    collateralBalanceUsd += Number.isFinite(subCollateral) ? subCollateral : 0
+    isolatedCollateralUsd += subIsolated
+    unrealizedPnlUsd += subUpnl
+    accumulatedFundingUsd +=
+      toUsd(margin.accumulatedFunding ?? 0) + toUsd(margin.unsettledFundingOwed ?? 0)
+
+    if (margin.riskState && margin.riskState !== 'healthy') riskState = String(margin.riskState)
+    if (margin.riskTier && margin.riskTier !== 'safe') riskTier = String(margin.riskTier)
+
+    if (Number.isFinite(subCollateral) && Math.abs(subCollateral) > 1e-6) {
+      balances.push({
+        asset: 'USDC',
+        subaccountIndex: subIdx,
+        balance: Number(subCollateral.toFixed(6)),
+        valueUsd: Number(subCollateral.toFixed(2)),
+      })
+    }
+    if (Array.isArray(sub?.spotCollaterals)) {
+      for (const sc of sub.spotCollaterals) {
+        const rawBal = Number(sc?.balance ?? 0)
+        const dec = Number(sc?.decimals ?? 6)
+        const amt = rawBal / 10 ** dec
+        if (Math.abs(amt) > 1e-9) {
+          balances.push({
+            asset: String(sc.symbol || 'SPOT'),
+            subaccountIndex: subIdx,
+            balance: amt,
+            valueUsd: toUsd(sc.value ?? sc.usdValue ?? 0),
+          })
+        }
+      }
+    }
+
+    const marginPositions = margin.positions || {}
+    if (Array.isArray(sub?.positions)) {
+      for (const p of sub.positions) {
         const sym = String(p.symbol || p.marketSymbol || p.assetId || '')
         const mktMeta = mktMetaMap.get(sym.toUpperCase())
         const lotDec = Number(mktMeta?.baseLotsDecimals ?? 2)
@@ -1530,7 +1609,7 @@ export async function fetchLivePhoenixAccountState(authorityAddress) {
         const fallbackUnits = Number(p.basePositionLots ?? p.baseLots ?? p.size ?? 0) / Math.pow(10, lotDec)
         const signedSize = Number.isFinite(rawUnits) ? rawUnits : fallbackUnits
         const absSize = Math.abs(signedSize)
-        if (absSize <= 1e-9) return null
+        if (absSize <= 1e-9) continue
 
         const mPos = marginPositions[sym] || marginPositions[sym.toUpperCase()] || {}
         const entryPx =
@@ -1538,12 +1617,35 @@ export async function fetchLivePhoenixAccountState(authorityAddress) {
           Number(p.entryPriceTicks ?? 0) * usdTick
         const posValUsd = Math.abs(toUsd(mPos.positionValue ?? 0))
         const markPx = posValUsd > 0 ? posValUsd / absSize : entryPx
+        const positionValueUsd = posValUsd > 0 ? posValUsd : absSize * markPx
+        totalExposureUsd += positionValueUsd
+
         const uPnl = Number(((signedSize >= 0 ? markPx - entryPx : entryPx - markPx) * absSize).toFixed(2))
-        const liqPx = toUsd(mPos.liquidationPrice ?? p.liquidationPrice ?? 0)
-        return {
+        const liqPxRaw = toUsd(mPos.liquidationPrice ?? p.liquidationPrice ?? 0)
+        const liqPx = liqPxRaw > 0 ? liqPxRaw : 0
+        const posMarginUsd = toUsd(mPos.initialMargin ?? mPos.positionInitialMargin ?? 0)
+        const levBase = subEq > 0 ? subEq : equityUsd
+        const leverage = levBase > 0
+          ? Number((positionValueUsd / levBase).toFixed(1))
+          : (posMarginUsd > 0 ? Number((positionValueUsd / posMarginUsd).toFixed(1)) : 0)
+        const fundingUsd =
+          (Number(p.accumulatedFundingQuoteLots ?? 0) + Number(p.unsettledFundingQuoteLots ?? 0)) / 1e6
+
+        const activeTp = [...(p.conditionalTakeProfitTriggers || []), ...(p.takeProfitTriggers || [])]
+          .find((t) => !t.status || t.status === 'active')
+        const activeSl = [...(p.conditionalStopLossTriggers || []), ...(p.stopLossTriggers || [])]
+          .find((t) => !t.status || t.status === 'active')
+        const tpTicks = Number(activeTp?.trigger?.triggerPriceTicks ?? activeTp?.triggerPriceTicks ?? 0)
+        const slTicks = Number(activeSl?.trigger?.triggerPriceTicks ?? activeSl?.triggerPriceTicks ?? 0)
+        const tpPrice = tpTicks > 0 ? Number((tpTicks * usdTick).toFixed(4)) : null
+        const slPrice = slTicks > 0 ? Number((slTicks * usdTick).toFixed(4)) : null
+
+        openPositions.push({
           symbol: sym,
+          subaccountIndex: subIdx,
           side: signedSize >= 0 ? 'LONG' : 'SHORT',
           size: absSize,
+          positionValueUsd: Number(positionValueUsd.toFixed(2)),
           entryPx,
           entryPrice: entryPx,
           markPx,
@@ -1551,34 +1653,97 @@ export async function fetchLivePhoenixAccountState(authorityAddress) {
           unrealizedPnlUsd: uPnl,
           unrealizedPnl: uPnl,
           liqPx,
-        }
-      })
-      .filter(Boolean)
-    : []
+          marginUsd: Number(posMarginUsd.toFixed(2)),
+          leverage,
+          fundingUsd: Number(fundingUsd.toFixed(2)),
+          tpPrice,
+          slPrice,
+        })
 
-  const openOrders = Array.isArray(sub?.orders)
-    ? sub.orders.flatMap((g) => {
-      const sym = g.symbol || ''
-      const mktMeta = mktMetaMap.get(sym.toUpperCase())
-      const lotDec = Number(mktMeta?.baseLotsDecimals ?? 2)
-      const usdTick = (Number(mktMeta?.tickSize) || 100) * Math.pow(10, lotDec - 6)
-      return (g?.orders || []).map((o) => ({
-        symbol: sym || o.symbol || '',
-        side: String(o.side || '').toUpperCase(),
-        price: Number(o.priceUsd ?? o.price ?? 0) || Number(o.priceInTicks ?? 0) * usdTick,
-        size: Number(o.sizeRemainingUnits ?? NaN) || Number(o.sizeRemainingLots ?? o.size ?? 0) / Math.pow(10, lotDec),
-        orderId: String(o.orderSequenceNumber ?? o.clientOrderId ?? ''),
-      }))
-    })
-    : Array.isArray(sub?.openOrders)
-      ? sub.openOrders.map((o) => ({
-        symbol: o.symbol || o.marketSymbol || '',
-        side: String(o.side || '').toUpperCase(),
-        price: Number(o.price ?? 0),
-        size: Number(o.size ?? o.remainingSize ?? 0),
-        orderId: String(o.orderSequenceNumber ?? o.clientOrderId ?? ''),
-      }))
-      : []
+        // Include active conditional TP/SL triggers in openOrders list
+        for (const tp of (p.conditionalTakeProfitTriggers || [])) {
+          if (tp.status && tp.status !== 'active') continue
+          const tTicks = Number(tp.trigger?.triggerPriceTicks ?? 0)
+          if (tTicks > 0) {
+            openOrders.push({
+              symbol: sym,
+              subaccountIndex: subIdx,
+              orderType: 'TP',
+              isConditional: true,
+              side: String(tp.trigger?.side || (signedSize >= 0 ? 'ASK' : 'BID')).toUpperCase(),
+              price: Number((tTicks * usdTick).toFixed(4)),
+              priceInTicks: tTicks,
+              size: tp.trigger?.usePercent ? `${tp.trigger.percent || 100}%` : absSize,
+              orderId: String(tp.conditionalTakeProfitId || ''),
+              conditionalOrderId: String(tp.conditionalTakeProfitId || ''),
+            })
+          }
+        }
+        for (const sl of (p.conditionalStopLossTriggers || [])) {
+          if (sl.status && sl.status !== 'active') continue
+          const sTicks = Number(sl.trigger?.triggerPriceTicks ?? 0)
+          if (sTicks > 0) {
+            openOrders.push({
+              symbol: sym,
+              subaccountIndex: subIdx,
+              orderType: 'SL',
+              isConditional: true,
+              side: String(sl.trigger?.side || (signedSize >= 0 ? 'ASK' : 'BID')).toUpperCase(),
+              price: Number((sTicks * usdTick).toFixed(4)),
+              priceInTicks: sTicks,
+              size: sl.trigger?.usePercent ? `${sl.trigger.percent || 100}%` : absSize,
+              orderId: String(sl.conditionalStopLossId || ''),
+              conditionalOrderId: String(sl.conditionalStopLossId || ''),
+            })
+          }
+        }
+      }
+    }
+
+    if (Array.isArray(sub?.orders)) {
+      for (const g of sub.orders) {
+        const sym = g.symbol || ''
+        const mktMeta = mktMetaMap.get(sym.toUpperCase())
+        const lotDec = Number(mktMeta?.baseLotsDecimals ?? 2)
+        const usdTick = (Number(mktMeta?.tickSize) || 100) * Math.pow(10, lotDec - 6)
+        for (const o of g?.orders || []) {
+          openOrders.push({
+            symbol: sym || o.symbol || '',
+            subaccountIndex: subIdx,
+            orderType: 'LIMIT',
+            isConditional: false,
+            side: String(o.side || '').toUpperCase(),
+            price: Number(o.priceUsd ?? o.price ?? 0) || Number(o.priceInTicks ?? 0) * usdTick,
+            priceInTicks: o.priceInTicks ?? null,
+            orderSequenceNumber: o.orderSequenceNumber ?? null,
+            nodePointer: o.nodePointer ?? 0,
+            size: Number(o.sizeRemainingUnits ?? NaN) || Number(o.sizeRemainingLots ?? o.size ?? 0) / Math.pow(10, lotDec),
+            orderId: String(o.orderSequenceNumber ?? o.clientOrderId ?? ''),
+          })
+        }
+      }
+    } else if (Array.isArray(sub?.openOrders)) {
+      for (const o of sub.openOrders) {
+        openOrders.push({
+          symbol: o.symbol || o.marketSymbol || '',
+          subaccountIndex: subIdx,
+          orderType: 'LIMIT',
+          isConditional: false,
+          side: String(o.side || '').toUpperCase(),
+          price: Number(o.price ?? 0),
+          priceInTicks: o.priceInTicks ?? null,
+          orderSequenceNumber: o.orderSequenceNumber ?? null,
+          nodePointer: o.nodePointer ?? 0,
+          size: Number(o.size ?? o.remainingSize ?? 0),
+          orderId: String(o.orderSequenceNumber ?? o.clientOrderId ?? ''),
+        })
+      }
+    }
+  }
+
+  const accountHealthPct = equityUsd > 0
+    ? Number(Math.max(0, Math.min(100, (1 - maintenanceMarginUsd / equityUsd) * 100)).toFixed(1))
+    : 100
 
   return {
     traderAccount,
@@ -1586,18 +1751,316 @@ export async function fetchLivePhoenixAccountState(authorityAddress) {
     equityUsd: Number(equityUsd.toFixed(2)),
     freeCollateralUsd: Number(freeCollateralUsd.toFixed(2)),
     marginUsedUsd: Number(marginUsedUsd.toFixed(2)),
+    maintenanceMarginUsd: Number(maintenanceMarginUsd.toFixed(2)),
+    collateralBalanceUsd: Number(collateralBalanceUsd.toFixed(2)),
+    isolatedCollateralUsd: Number(isolatedCollateralUsd.toFixed(2)),
+    totalExposureUsd: Number(totalExposureUsd.toFixed(2)),
     unrealizedPnlUsd: Number(unrealizedPnlUsd.toFixed(2)),
+    accumulatedFundingUsd: Number(accumulatedFundingUsd.toFixed(2)),
+    riskState,
+    riskTier,
+    accountHealthPct,
+    balances,
     openPositions,
     openOrders,
   }
+  }, force)
 }
 
 /**
  * Public Read-Only Phoenix Perps Wallet Sync for TradingJournal.vue (`auth: false`).
- * Fetches fills from both `getTraderTradesHistory(authority)` and `getTraderTradeHistoryV2(traderPda)`,
- * plus live subaccount state & per-market PnL!
+ * Paginates full fill history via `getTraderTradeHistoryV2`, aggregates closing fills
+ * (grouped by `parentTwapId` or tx `signature`) into real closed trades, and attaches
+ * live subaccount equity / uPnL / funding.
  */
-export async function fetchPhoenixWalletJournalSync(authorityAddress) {
+export async function fetchPhoenixWalletJournalSync(
+  authorityAddress,
+  { skipAccountState = false, skipPnlValues = false, force = false } = {},
+) {
+  const cleanAddr = String(authorityAddress || '').trim()
+  if (!cleanAddr) throw new Error('Solana address required')
+
+  const cacheKey = `journal:${cleanAddr}:${skipAccountState ? 1 : 0}:${skipPnlValues ? 1 : 0}`
+  return cachedPhoenixFetch(cacheKey, 15_000, async () => {
+  const client = getPhoenixClient()
+  const traderAccount = await client.pda.getTraderAddress({
+    authority: cleanAddr,
+    traderPdaIndex: 0,
+    subaccountIndex: 0,
+  })
+
+  // Paginate full V2 fill history (bounded at 25 pages = 5,000 fills)
+  const fetchAllV2Fills = async () => {
+    const rows = []
+    let cursor = undefined
+    let truncated = false
+    for (let page = 0; page < 25; page++) {
+      const res = await client.api
+        .trades()
+        .getTraderTradeHistoryV2(traderAccount, { limit: 200, ...(cursor ? { cursor } : {}) })
+      const batch = Array.isArray(res?.data) ? res.data : []
+      rows.push(...batch)
+      if (!res?.hasMore || !res?.nextCursor || batch.length === 0) break
+      if (page === 24 && res?.hasMore) truncated = true
+      cursor = res.nextCursor
+    }
+    return { rows, truncated }
+  }
+
+  const [v2Res, stateSnap, pnlValsRes] = await Promise.allSettled([
+    fetchAllV2Fills(),
+    skipAccountState ? Promise.resolve(null) : fetchLivePhoenixAccountState(cleanAddr),
+    skipPnlValues ? Promise.resolve(null) : client.api.traders().getTraderPnlValues(traderAccount, { resolution: '1d' }),
+  ])
+
+  let rawFills = v2Res.status === 'fulfilled' && Array.isArray(v2Res.value?.rows) ? v2Res.value.rows : []
+  const truncated = v2Res.status === 'fulfilled' ? Boolean(v2Res.value?.truncated) : false
+  if (rawFills.length === 0) {
+    const v1Res = await client.api.trades().getTraderTradesHistory(cleanAddr, { limit: 200 }).catch(() => null)
+    if (Array.isArray(v1Res?.data)) rawFills = v1Res.data
+  }
+
+  const seenFillIds = new Set()
+  const closedGroups = new Map()
+  let totalVolumeUsd = 0
+  let totalFeesAllUsd = 0
+  let rawFillsCount = 0
+
+  for (let idx = 0; idx < rawFills.length; idx++) {
+    const f = rawFills[idx]
+    const fillKey = f.fillId ? String(f.fillId) : `${f.signature || idx}_${f.eventIndex ?? idx}`
+    if (seenFillIds.has(fillKey)) continue
+    seenFillIds.add(fillKey)
+    rawFillsCount += 1
+
+    const px = Math.abs(Number(f.price ?? f.fillPrice ?? 0))
+    // Phoenix V2 API returns baseLotsDelta in human units and virtualQuoteLotsDelta in USD
+    const baseDelta = Number(f.baseLotsDelta ?? f.baseQty ?? f.size ?? f.filledSize ?? 0)
+    const baseBefore = Number(f.baseLotsBefore ?? 0)
+    const baseAfter = Number(f.baseLotsAfter ?? (baseBefore + baseDelta))
+    const absDelta = Math.abs(baseDelta)
+    const vqDelta = Math.abs(Number(f.virtualQuoteLotsDelta ?? 0))
+    const fillNotional = absDelta > 0 && px > 0 ? absDelta * px : (Math.abs(Number(f.quoteQty ?? 0)) || vqDelta)
+    const feeUsd = Math.abs(Number(f.fees ?? f.fee ?? f.feeUsdc ?? f.quoteFee ?? 0))
+    const rawRealized = Number(f.realizedPnl ?? f.pnl ?? f.closedPnl ?? 0)
+
+    totalVolumeUsd += fillNotional
+    totalFeesAllUsd += feeUsd
+
+    // Detect closing/reducing fills (including breakeven closes and single-fill flips)
+    const isFlip = Math.abs(baseBefore) > 1e-9 && baseBefore * baseAfter < -1e-12
+    const isReducing = Math.abs(baseBefore) > 1e-9 && (Math.abs(baseAfter) < Math.abs(baseBefore) - 1e-9 || isFlip)
+    const hasRealized = Number.isFinite(rawRealized) && Math.abs(rawRealized) > 1e-9
+    if (!hasRealized && !isReducing) continue
+
+    const closedQty = isFlip ? Math.abs(baseBefore) : absDelta
+    const exitNotional = closedQty > 0 && px > 0 ? closedQty * px : fillNotional
+    const sym = String(f.marketSymbol || f.symbol || 'SOL').toUpperCase()
+    const subIdx = Number(f.subaccountIndex ?? 0)
+    const sig = String(f.signature || f.transactionSignature || f.txSignature || f.fillId || `fill_${idx}`)
+    const groupKey = f.parentTwapId
+      ? `twap:${String(f.parentTwapId)}`
+      : `tx:${sig}:${sym}:${subIdx}`
+
+    const direction = Math.abs(baseBefore) > 1e-9
+      ? (baseBefore > 0 ? 'LONG' : 'SHORT')
+      : (baseDelta < 0 ? 'LONG' : 'SHORT')
+
+    // Exact cost basis identity for longs, shorts, partial closes, and flips
+    const entryCostBasis = direction === 'LONG'
+      ? Math.max(0, exitNotional - (Number.isFinite(rawRealized) ? rawRealized : 0))
+      : Math.max(0, exitNotional + (Number.isFinite(rawRealized) ? rawRealized : 0))
+
+    const tsRaw = Number(f.timestamp ?? f.blockTime ?? Date.now())
+    const tsMs = Number.isFinite(tsRaw) ? (tsRaw > 1e12 ? tsRaw : tsRaw * 1000) : Date.now()
+
+    if (!closedGroups.has(groupKey)) {
+      closedGroups.set(groupKey, {
+        id: f.parentTwapId ? `phx_twap_${String(f.parentTwapId)}` : `phx_${sig.slice(0, 16)}_${sym}_${subIdx}`,
+        sym,
+        direction,
+        isTwap: Boolean(f.parentTwapId),
+        liquidity: f.liquidity ? String(f.liquidity).toUpperCase() : 'CLOB',
+        txSignature: sig,
+        timestamp: tsMs,
+        fillsCount: 0,
+        qtySum: 0,
+        exitNotionalSum: 0,
+        entryCostSum: 0,
+        realizedPnlSum: 0,
+        feesSum: 0,
+      })
+    }
+
+    const g = closedGroups.get(groupKey)
+    g.fillsCount += 1
+    g.timestamp = Math.max(g.timestamp, tsMs)
+    g.qtySum += closedQty
+    g.exitNotionalSum += exitNotional
+    g.entryCostSum += entryCostBasis > 0 ? entryCostBasis : (vqDelta > 0 ? vqDelta : exitNotional)
+    g.realizedPnlSum += Number.isFinite(rawRealized) ? rawRealized : 0
+    g.feesSum += feeUsd
+  }
+
+  const journalTrades = []
+  let netPnlUsd = 0
+  let wins = 0
+
+  for (const g of closedGroups.values()) {
+    const pnl = g.realizedPnlSum - g.feesSum
+    const exitPx = g.qtySum > 0 ? g.exitNotionalSum / g.qtySum : 0
+    const entryPx = g.qtySum > 0 ? g.entryCostSum / g.qtySum : exitPx
+    const sizeUsd = Math.max(0, g.exitNotionalSum)
+
+    netPnlUsd += pnl
+    if (pnl > 0) wins += 1
+
+    const setupLabel = g.isTwap
+      ? `Phoenix TWAP (${g.fillsCount} fills)`
+      : `Phoenix ${g.liquidity}${g.fillsCount > 1 ? ` (${g.fillsCount} fills)` : ''}`
+
+    journalTrades.push({
+      id: g.id,
+      timestamp: g.timestamp,
+      date: g.timestamp,
+      asset: `${g.sym}-PERP`,
+      direction: g.direction,
+      entryPrice: Number(entryPx.toFixed(4)),
+      exitPrice: Number(exitPx.toFixed(4)),
+      sizeUsd: Number(sizeUsd.toFixed(2)),
+      pnl: Number(pnl.toFixed(2)),
+      feesUsd: Number(g.feesSum.toFixed(4)),
+      roi: g.entryCostSum > 0 ? Number(((pnl / g.entryCostSum) * 100).toFixed(2)) : 0,
+      rr: pnl > 0 ? 1.5 : pnl < 0 ? -1.0 : 0,
+      setup: setupLabel,
+      source: 'phoenix-clob',
+      wallet: cleanAddr,
+      txSignature: g.txSignature,
+    })
+  }
+
+  journalTrades.sort((a, b) => b.timestamp - a.timestamp)
+
+  const latestPnlPt =
+    pnlValsRes.status === 'fulfilled' && Array.isArray(pnlValsRes.value) && pnlValsRes.value.length > 0
+      ? pnlValsRes.value[pnlValsRes.value.length - 1]
+      : null
+
+  if (journalTrades.length === 0 && latestPnlPt) {
+    const cumPnl = Number(latestPnlPt.cumulativePnl ?? 0)
+    if (Number.isFinite(cumPnl)) netPnlUsd = cumPnl
+  }
+
+  const acct = stateSnap.status === 'fulfilled' ? stateSnap.value : null
+  const decided = journalTrades.length
+  const winRatePct = decided > 0 ? Number(((wins / decided) * 100).toFixed(1)) : 0
+
+  return {
+    wallet: cleanAddr,
+    traderAccount,
+    initialized: Boolean(acct?.initialized || rawFillsCount > 0),
+    equityUsd: acct?.equityUsd ?? 0,
+    freeCollateralUsd: acct?.freeCollateralUsd ?? 0,
+    unrealizedPnlUsd: acct?.unrealizedPnlUsd ?? Number(latestPnlPt?.unrealizedPnl ?? 0),
+    accumulatedFundingUsd: acct?.accumulatedFundingUsd ?? Number(latestPnlPt?.cumulativeFundingPayment ?? 0),
+    openPositionsCount: acct?.openPositions?.length ?? 0,
+    phoenixTradesCount: journalTrades.length,
+    rawFillsCount,
+    truncated,
+    totalVolumeUsd: Number(totalVolumeUsd.toFixed(2)),
+    totalFeesUsd: Number(totalFeesAllUsd.toFixed(2)),
+    netPnlUsd: Number(netPnlUsd.toFixed(2)),
+    winRatePct,
+    trades: journalTrades,
+  }
+  }, force)
+}
+
+const PORTFOLIO_RANGE_SPEC = {
+  '1D':  { resolution: '1h', days: 1 },
+  '1W':  { resolution: '1h', days: 7 },
+  '1M':  { resolution: '1d', days: 30 },
+  '3M':  { resolution: '1d', days: 90 },
+  '6M':  { resolution: '1d', days: 180 },
+  '1Y':  { resolution: '1d', days: 364 },
+  'All': { resolution: '1d', days: 364 },
+}
+
+export function resolvePortfolioRangeWindow(range = 'All') {
+  const nowMs = Date.now()
+  const maxLookbackMs = nowMs - 364 * 86_400_000
+  let resolution = '1d'
+  let startTime = maxLookbackMs
+
+  if (range === 'YTD') {
+    const ytdStartMs = Date.UTC(new Date().getUTCFullYear(), 0, 1)
+    startTime = Math.max(maxLookbackMs, ytdStartMs)
+  } else {
+    const spec = PORTFOLIO_RANGE_SPEC[range] || PORTFOLIO_RANGE_SPEC.All
+    resolution = spec.resolution
+    startTime = Math.max(maxLookbackMs, nowMs - spec.days * 86_400_000)
+  }
+  return { resolution, startTime, endTime: nowMs }
+}
+
+function formatPortfolioSeries(portRows, pnlRows) {
+  const valueSeries = portRows
+    .map((p) => ({ ts: Number(p.timestamp) * 1000, value: Number(p.value ?? 0) }))
+    .filter((p) => Number.isFinite(p.ts) && Number.isFinite(p.value))
+    .sort((a, b) => a.ts - b.ts)
+
+  const cumPnlSeries = pnlRows
+    .map((p) => {
+      const realized = Number(p.cumulativePnl ?? 0)
+      const unreal = Number(p.unrealizedPnl ?? 0)
+      const funding = Number(p.cumulativeFundingPayment ?? 0)
+      const fees = Number(p.cumulativeTakerFee ?? 0) + Number(p.cumulativeMakerFee ?? 0)
+      return {
+        ts: Number(p.timestamp) * 1000,
+        value: Number((realized + unreal + funding - fees).toFixed(2)),
+        realized: Number(realized.toFixed(2)),
+      }
+    })
+    .filter((p) => Number.isFinite(p.ts) && Number.isFinite(p.value))
+    .sort((a, b) => a.ts - b.ts)
+
+  const dailyPnlSeries = cumPnlSeries.map((pt, i) => ({
+    ts: pt.ts,
+    value: i === 0 ? 0 : Number((pt.value - cumPnlSeries[i - 1].value).toFixed(2)),
+  }))
+
+  return { valueSeries, cumPnlSeries, dailyPnlSeries }
+}
+
+/** Lightweight timeframe switcher: fetches only historical portfolio-values and pnl series. */
+export async function fetchPhoenixPortfolioSeries(authorityAddress, range = 'All', { force = false } = {}) {
+  const cleanAddr = String(authorityAddress || '').trim()
+  if (!cleanAddr) throw new Error('Solana address required')
+
+  return cachedPhoenixFetch(`series:${cleanAddr}:${range}`, 15_000, async () => {
+    const client = getPhoenixClient()
+    const traderAccount = await client.pda.getTraderAddress({
+      authority: cleanAddr,
+      traderPdaIndex: 0,
+      subaccountIndex: 0,
+    })
+    const { resolution, startTime, endTime } = resolvePortfolioRangeWindow(range)
+    const [portRes, pnlRes] = await Promise.allSettled([
+      client.api.traders().getTraderPortfolioValues(traderAccount, { resolution, startTime, endTime }),
+      client.api.traders().getTraderPnlValues(traderAccount, { resolution, startTime, endTime }),
+    ])
+    const portRows = portRes.status === 'fulfilled' && Array.isArray(portRes.value) ? portRes.value : []
+    const pnlRows = pnlRes.status === 'fulfilled' && Array.isArray(pnlRes.value) ? pnlRes.value : []
+    return formatPortfolioSeries(portRows, pnlRows)
+  }, force)
+}
+
+/**
+ * Full Phoenix Perps Portfolio Dashboard aggregator (`auth: false`).
+ * Combines live multi-subaccount state, portfolio equity curve, cumulative/daily PnL,
+ * deposit/withdrawal totals, active TWAPs, and closed trade history.
+ */
+export async function fetchPhoenixPortfolioDashboard(authorityAddress, { range = 'All' } = {}) {
   const cleanAddr = String(authorityAddress || '').trim()
   if (!cleanAddr) throw new Error('Solana address required')
 
@@ -1608,99 +2071,83 @@ export async function fetchPhoenixWalletJournalSync(authorityAddress) {
     subaccountIndex: 0,
   })
 
-  const [histV1Res, histV2Res, stateSnap, marketPnlRes] = await Promise.allSettled([
-    client.api.trades().getTraderTradesHistory(cleanAddr, { limit: 200 }),
-    client.api.trades().getTraderTradeHistoryV2(traderAccount, { limit: 200 }),
+  const { resolution, startTime, endTime } = resolvePortfolioRangeWindow(range)
+
+  const [acctRes, portRes, pnlRes, colRes, twapRes, journalRes] = await Promise.allSettled([
     fetchLivePhoenixAccountState(cleanAddr),
-    client.api.traders().getTraderMarketPnl(traderAccount),
+    client.api.traders().getTraderPortfolioValues(traderAccount, { resolution, startTime, endTime }),
+    client.api.traders().getTraderPnlValues(traderAccount, { resolution, startTime, endTime }),
+    client.api.collateral().getUserCollateralTotals(cleanAddr),
+    client.api.traders().getTwap(cleanAddr),
+    fetchPhoenixWalletJournalSync(cleanAddr, { skipAccountState: true, skipPnlValues: true }),
   ])
 
-  const v1Rows = histV1Res.status === 'fulfilled' && Array.isArray(histV1Res.value?.data) ? histV1Res.value.data : []
-  const v2Rows = histV2Res.status === 'fulfilled' && Array.isArray(histV2Res.value?.data) ? histV2Res.value.data : []
-  const rawFills = v2Rows.length > 0 ? v2Rows : v1Rows
+  const acct = acctRes.status === 'fulfilled' ? acctRes.value : null
+  const portRows = portRes.status === 'fulfilled' && Array.isArray(portRes.value) ? portRes.value : []
+  const pnlRows = pnlRes.status === 'fulfilled' && Array.isArray(pnlRes.value) ? pnlRes.value : []
+  const colTotals = colRes.status === 'fulfilled' ? colRes.value : null
+  const rawTwap = twapRes.status === 'fulfilled' ? twapRes.value : null
+  const journal = journalRes.status === 'fulfilled' ? journalRes.value : null
 
-  const seenIds = new Set()
-  const journalTrades = []
-  let totalVolumeUsd = 0
-  let netPnlUsd = 0
-  let wins = 0
-  let decided = 0
+  const { valueSeries, cumPnlSeries, dailyPnlSeries } = formatPortfolioSeries(portRows, pnlRows)
 
-  rawFills.forEach((f, idx) => {
-    const sig = String(f.signature || f.transactionSignature || f.txSignature || f.fillId || `fill_${idx}`)
-    const sym = String(f.marketSymbol || f.symbol || 'SOL').toUpperCase()
-    const id = f.fillId ? `phx_${String(f.fillId)}` : `phx_${sig.slice(0, 16)}_${sym}_${idx}`
-    if (seenIds.has(id)) return
-    seenIds.add(id)
+  const latestPnl = pnlRows.length > 0 ? pnlRows[pnlRows.length - 1] : null
+  const realizedPnlUsd = latestPnl
+    ? Number(latestPnl.cumulativePnl ?? 0)
+    : Number(journal?.netPnlUsd ?? 0)
+  const totalFundingUsd = latestPnl && latestPnl.cumulativeFundingPayment !== undefined
+    ? Number(latestPnl.cumulativeFundingPayment ?? 0)
+    : Number(acct?.accumulatedFundingUsd ?? 0)
+  const rawFees = latestPnl
+    ? Number(latestPnl.cumulativeTakerFee ?? 0) + Number(latestPnl.cumulativeMakerFee ?? 0)
+    : Number(journal?.totalFeesUsd ?? 0)
+  const tradingFeesUsd = -Math.abs(rawFees)
 
-    const px = Math.abs(Number(f.price ?? f.fillPrice ?? 0))
-    const baseLotsDelta = Number(f.baseLotsDelta ?? 0)
-    const baseQtySigned = Number(f.baseQty ?? f.size ?? f.filledSize ?? 0) || (baseLotsDelta / 100)
-    const baseQty = Math.abs(baseQtySigned)
-    const vqLotsDelta = Math.abs(Number(f.virtualQuoteLotsDelta ?? 0))
-    const quoteQty = Math.abs(Number(f.quoteQty ?? 0)) || (vqLotsDelta > 0 ? vqLotsDelta / 10_000 : px * baseQty)
-    const feeUsd = Math.abs(Number(f.fees ?? f.fee ?? f.feeUsdc ?? f.quoteFee ?? 0))
-    const rawRealized = Number(f.realizedPnl ?? f.pnl ?? f.closedPnl ?? 0)
-    const pnl = Number.isFinite(rawRealized) ? rawRealized - feeUsd : -feeUsd
-
-    const sideStr = String(f.side || f.instructionType || '').toUpperCase()
-    const direction = sideStr.includes('SELL') || sideStr.includes('ASK') || sideStr.includes('SHORT') || baseQtySigned < 0
-      ? 'SHORT'
-      : 'LONG'
-
-    const tsRaw = Number(f.timestamp ?? f.blockTime ?? Date.now())
-    const tsMs = Number.isFinite(tsRaw) ? (tsRaw > 1e12 ? tsRaw : tsRaw * 1000) : Date.now()
-
-    totalVolumeUsd += quoteQty
-    netPnlUsd += pnl
-    if (Math.abs(pnl) > 1e-6) {
-      decided += 1
-      if (pnl > 0) wins += 1
-    }
-
-    journalTrades.push({
-      id,
-      timestamp: tsMs,
-      date: tsMs,
-      asset: `${sym}-PERP`,
-      direction,
-      entryPrice: px || 0,
-      exitPrice: px || 0,
-      sizeUsd: Number(Math.max(0, quoteQty).toFixed(2)),
-      pnl: Number(pnl.toFixed(2)),
-      feesUsd: Number(feeUsd.toFixed(4)),
-      roi: quoteQty > 0 ? Number(((pnl / quoteQty) * 100).toFixed(2)) : 0,
-      rr: pnl > 0 ? 1.5 : pnl < 0 ? -1.0 : 0,
-      setup: f.liquidity ? `Phoenix ${String(f.liquidity).toUpperCase()}` : 'Phoenix Perps CLOB',
-      source: 'phoenix-clob',
-      wallet: cleanAddr,
-      txSignature: sig,
-    })
-  })
-
-  // If trader has market PnL series even when recent fills list is empty, aggregate total PnL
-  if (journalTrades.length === 0 && marketPnlRes.status === 'fulfilled' && Array.isArray(marketPnlRes.value)) {
-    for (const m of marketPnlRes.value) {
-      const p = Number(m?.realizedPnl ?? m?.totalPnl ?? 0)
-      if (Number.isFinite(p)) netPnlUsd += p
-    }
-  }
-
-  const acct = stateSnap.status === 'fulfilled' ? stateSnap.value : null
-  const winRatePct = decided > 0 ? Number(((wins / decided) * 100).toFixed(1)) : 0
+  const twaps = Array.isArray(rawTwap)
+    ? rawTwap
+    : Array.isArray(rawTwap?.data)
+      ? rawTwap.data
+      : rawTwap && typeof rawTwap === 'object' && rawTwap.twapId
+        ? [rawTwap]
+        : []
 
   return {
     wallet: cleanAddr,
     traderAccount,
-    initialized: Boolean(acct?.initialized || journalTrades.length > 0),
-    equityUsd: acct?.equityUsd ?? 0,
-    freeCollateralUsd: acct?.freeCollateralUsd ?? 0,
-    openPositionsCount: acct?.openPositions?.length ?? 0,
-    phoenixTradesCount: journalTrades.length,
-    totalVolumeUsd: Number(totalVolumeUsd.toFixed(2)),
-    netPnlUsd: Number(netPnlUsd.toFixed(2)),
-    winRatePct,
-    trades: journalTrades,
+    range,
+    account: acct || {
+      traderAccount,
+      initialized: false,
+      equityUsd: 0,
+      freeCollateralUsd: 0,
+      marginUsedUsd: 0,
+      maintenanceMarginUsd: 0,
+      collateralBalanceUsd: 0,
+      isolatedCollateralUsd: 0,
+      totalExposureUsd: 0,
+      unrealizedPnlUsd: 0,
+      accumulatedFundingUsd: 0,
+      riskState: 'healthy',
+      riskTier: 'safe',
+      accountHealthPct: 100,
+      balances: [],
+      openPositions: [],
+      openOrders: [],
+    },
+    valueSeries,
+    cumPnlSeries,
+    dailyPnlSeries,
+    tradingTotals: {
+      realizedPnlUsd: Number(realizedPnlUsd.toFixed(2)),
+      totalFundingUsd: Number(totalFundingUsd.toFixed(2)),
+      tradingFeesUsd: Number(tradingFeesUsd.toFixed(2)),
+      totalDepositedUsd: Number(Number(colTotals?.totalDeposited ?? 0).toFixed(2)),
+      totalWithdrawnUsd: Number(Number(colTotals?.totalWithdrawn ?? 0).toFixed(2)),
+      totalTradedUsd: Number(Number(journal?.totalVolumeUsd ?? 0).toFixed(2)),
+    },
+    twaps,
+    history: Array.isArray(journal?.trades) ? journal.trades : [],
+    rawFillsCount: Number(journal?.rawFillsCount ?? 0),
   }
 }
 

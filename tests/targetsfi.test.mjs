@@ -186,11 +186,12 @@ test('PhoenixPairEngine: fetchLivePhoenixAccountState parses TraderState snapsho
 test('Router: resolves clean English paths without /en/ prefix', () => {
   assert.equal(getRoutePath('home'), '/home')
   assert.equal(getRoutePath('targetsperp'), '/perp')
+  assert.equal(getRoutePath('perp_portfolio'), '/portfolio')
   assert.equal(getRoutePath('marketdelta'), '/delta')
   assert.equal(getRoutePath('targetbox'), '/delta')
   assert.equal(getRoutePath('stonks'), '/stonks')
   assert.equal(getRoutePath('journaling'), '/trading-journal')
-  assert.equal(getRoutePath('targets'), '/investment-targets')
+  assert.equal(getRoutePath('targets'), '/targets-spot')
   assert.equal(getRoutePath('unknown'), '/home')
 })
 

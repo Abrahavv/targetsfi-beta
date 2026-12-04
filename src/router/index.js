@@ -9,24 +9,26 @@ const LiquidityHeatmap = () => import('../components/LiquidityHeatmap.vue')
 const Stonks = () => import('../components/Stonks.vue')
 const RiskTerminal = () => import('../components/RiskTerminal.vue')
 const Targets = () => import('../components/Targets.vue')
+const PhoenixPortfolio = () => import('../components/PhoenixPortfolio.vue')
 
 // Slugs por idioma para cada tool
 // Formato: { key, es, en, pt, component }
 export const TOOL_ROUTES = [
-  { key: 'home',        es: 'inicio',                       en: 'home',                     pt: 'inicio',                   component: Home },
-  { key: 'targetsperp', es: 'perp',                         en: 'perp',                     pt: 'perp',                     component: TargetsPerp },
-  { key: 'marketdelta', es: 'delta',                        en: 'delta',                    pt: 'delta',                    component: TargetBox },
-  { key: 'stonks',      es: 'stonks',                       en: 'stonks',                   pt: 'stonks',                   component: Stonks },
-  { key: 'heatmap',     es: 'mapa-de-calor-de-liquidez',    en: 'liquidity-heatmap',        pt: 'mapa-de-calor-de-liquidez',component: LiquidityHeatmap },
-  { key: 'journaling',  es: 'diario-de-trading',            en: 'trading-journal',          pt: 'journaling-quant',         component: TradingJournal },
-  { key: 'crypto_risk', es: 'calculadora-riesgo-cripto',    en: 'crypto-risk-calculator',   pt: 'calculadora-risco-cripto', component: RiskTerminal },
-  { key: 'dex',         es: 'calculadora-futuros-crypto',   en: 'crypto-perp-calculator',   pt: 'calculadora-futuros-cripto',component: RiskTerminal },
-  { key: 'forex',       es: 'calculadora-lote-forex',       en: 'forex-lot-calculator',     pt: 'calculadora-lote-forex',   component: RiskTerminal },
-  { key: 'cme',         es: 'calculadora-futuros-cme',      en: 'cme-futures-calculator',   pt: 'calculadora-futuros-cme',  component: RiskTerminal },
-  { key: 'ev',          es: 'calculadora-valor-esperado',   en: 'expected-value-calculator',pt: 'calculadora-valor-esperado',component: RiskTerminal },
-  { key: 'streak',      es: 'probabilidad-de-rachas',       en: 'loss-streak-probability',  pt: 'probabilidade-de-sequencias',component: RiskTerminal },
-  { key: 'interes',     es: 'calculadora-interes-compuesto',en: 'compound-interest-calculator',pt: 'calculadora-juros-compostos',component: RiskTerminal },
-  { key: 'targets',     es: 'portfolio',                    en: 'portfolio',                pt: 'portfolio',                component: Targets },
+  { key: 'home',           es: 'inicio',                       en: 'home',                     pt: 'inicio',                   component: Home },
+  { key: 'targetsperp',    es: 'perp',                         en: 'perp',                     pt: 'perp',                     component: TargetsPerp },
+  { key: 'perp_portfolio', es: 'portfolio',                    en: 'portfolio',                pt: 'portfolio',                component: PhoenixPortfolio },
+  { key: 'marketdelta',    es: 'delta',                        en: 'delta',                    pt: 'delta',                    component: TargetBox },
+  { key: 'stonks',         es: 'stonks',                       en: 'stonks',                   pt: 'stonks',                   component: Stonks },
+  { key: 'heatmap',        es: 'mapa-de-calor-de-liquidez',    en: 'liquidity-heatmap',        pt: 'mapa-de-calor-de-liquidez',component: LiquidityHeatmap },
+  { key: 'journaling',     es: 'diario-de-trading',            en: 'trading-journal',          pt: 'journaling-quant',         component: TradingJournal },
+  { key: 'crypto_risk',    es: 'calculadora-riesgo-cripto',    en: 'crypto-risk-calculator',   pt: 'calculadora-risco-cripto', component: RiskTerminal },
+  { key: 'dex',            es: 'calculadora-futuros-crypto',   en: 'crypto-perp-calculator',   pt: 'calculadora-futuros-cripto',component: RiskTerminal },
+  { key: 'forex',          es: 'calculadora-lote-forex',       en: 'forex-lot-calculator',     pt: 'calculadora-lote-forex',   component: RiskTerminal },
+  { key: 'cme',            es: 'calculadora-futuros-cme',      en: 'cme-futures-calculator',   pt: 'calculadora-futuros-cme',  component: RiskTerminal },
+  { key: 'ev',             es: 'calculadora-valor-esperado',   en: 'expected-value-calculator',pt: 'calculadora-valor-esperado',component: RiskTerminal },
+  { key: 'streak',         es: 'probabilidad-de-rachas',       en: 'loss-streak-probability',  pt: 'probabilidade-de-sequencias',component: RiskTerminal },
+  { key: 'interes',        es: 'calculadora-interes-compuesto',en: 'compound-interest-calculator',pt: 'calculadora-juros-compostos',component: RiskTerminal },
+  { key: 'targets',        es: 'targets-spot',                 en: 'targets-spot',             pt: 'targets-spot',             component: Targets },
 ]
 
 // Build flat route list — clean English routes without /en/ prefix

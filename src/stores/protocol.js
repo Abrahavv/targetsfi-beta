@@ -100,6 +100,9 @@ export const useProtocolStore = defineStore('protocol', () => {
 
   function openWalletModal() {
     walletModalOpen.value = true;
+    if (walletAddress.value) {
+      refreshPhoenixFunds().catch(() => {});
+    }
   }
   function closeWalletModal() {
     walletModalOpen.value = false;
@@ -113,21 +116,31 @@ export const useProtocolStore = defineStore('protocol', () => {
   }
 
   async function refreshPhoenixFunds() {
-    if (!walletAddress.value) {
+    const addr = walletAddress.value;
+    if (!addr) {
       phoenixTraderState.value = null;
       phoenixEquityUsd.value = 0;
       phoenixFreeCollateralUsd.value = 0;
       walletUsdcBalance.value = 0;
       return null;
     }
-    const [tState, wBal] = await Promise.all([
-      fetchTraderRiskState(walletAddress.value, 0).catch(() => null),
-      fetchWalletUsdcBalance(walletAddress.value, MAINNET_RPC_URL).catch(() => 0),
-    ]);
-    phoenixTraderState.value = tState;
-    phoenixEquityUsd.value = tState?.initialized ? Math.max(0, Number(tState.equityUsd) || 0) : 0;
-    phoenixFreeCollateralUsd.value = tState?.initialized ? Math.max(0, Number(tState.freeCollateralUsd) || 0) : 0;
-    walletUsdcBalance.value = Number(wBal) || 0;
+
+    // Update wallet USDC independently so RPC latency never blocks Phoenix Equity display
+    fetchWalletUsdcBalance(addr, MAINNET_RPC_URL)
+      .then((wBal) => {
+        if (walletAddress.value === addr) {
+          walletUsdcBalance.value = Number(wBal) || 0;
+        }
+      })
+      .catch(() => {});
+
+    const tState = await fetchTraderRiskState(addr, 0).catch(() => null);
+    if (walletAddress.value !== addr) return null;
+    if (tState) {
+      phoenixTraderState.value = tState;
+      phoenixEquityUsd.value = tState.initialized ? Math.max(0, Number(tState.equityUsd) || 0) : 0;
+      phoenixFreeCollateralUsd.value = tState.initialized ? Math.max(0, Number(tState.freeCollateralUsd) || 0) : 0;
+    }
     return tState;
   }
 

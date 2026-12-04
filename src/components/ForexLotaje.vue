@@ -130,6 +130,11 @@
               <span class="text-[10px] font-mono text-zinc-400">${{ commissionPerLot }}/lot</span>
             </div>
           </div>
+
+          <div v-if="wasmParityLots !== null" class="flex items-center justify-between px-3 py-1.5 rounded-lg bg-emerald-500/5 border border-emerald-500/20 text-[10.5px] font-mono text-zinc-400">
+            <span>Rust WASM Forex Parity</span>
+            <span class="text-emerald-400 font-bold">{{ wasmParityLots.toFixed(2) }} std lots</span>
+          </div>
         </div>
       </div>
     </div>
@@ -139,6 +144,7 @@
 <script setup>
 import { ref, computed, watch } from 'vue'
 import { useTraderStore } from '../stores/trader.js'
+import { rustApi } from '../core/rust/targetsfiBridge.js'
 
 const traderStore = useTraderStore()
 
@@ -186,10 +192,29 @@ const estimatedMarginUsd = computed(() => (exactLots.value * 100_000) / Math.max
 
 const marginWarning = computed(() => {
   if (estimatedMarginUsd.value > (Number(accountBalance.value) || 0)) {
-    return `Margen estimado ($${estimatedMarginUsd.value.toFixed(0)}) excede el capital de la cuenta. Reduce el riesgo o ajusta el apalancamiento.`
+    return `Estimated margin ($${estimatedMarginUsd.value.toFixed(0)}) exceeds account equity. Reduce risk or adjust leverage.`
   }
   return ''
 })
+
+const wasmParityLots = ref(null)
+watch(
+  [accountBalance, riskPercent, slPips, activePair],
+  async () => {
+    try {
+      const res = await rustApi.calcForexLotaje({
+        account_usd: Number(accountBalance.value) || 0,
+        risk_pct: Number(riskPercent.value) || 0,
+        stop_pips: Number(slPips.value) || 0,
+        pip_value_per_std_lot: activePair.value.pipValuePerLot,
+      })
+      wasmParityLots.value = Number.isFinite(res?.standard_lots) ? res.standard_lots : null
+    } catch {
+      wasmParityLots.value = null
+    }
+  },
+  { immediate: true },
+)
 </script>
 
 <style scoped>

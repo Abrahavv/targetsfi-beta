@@ -508,7 +508,7 @@ const FEATURED_STONKS_MINTS = [
   '8RVBk8vxLiUHueLUW1f4izFVqN3nWippLhkohKg6EGkS', // $KNOTS
   '6UtY9iTZMQQ5QZVrbzFnNaJntV7oySm9k97mvwnuZcxr', // $NEARKAT
   'HTmQz7My6MehV7bjhJ6jde8nDND1yvsz68d24LP7YgUQ', // $GP (RuneScape Gold)
-  'GWTP6M5bxhaJ1k2Kxvf8hhYaHE6jZMhh4cKzFuCpnc83', // $USEFUL
+  'CFNRDaxFcvRwRSNnA5cHrCCr6AHhk9dNkHWpRUjNupFL',
 ]
 
 async function loadTrending() {

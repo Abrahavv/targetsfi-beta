@@ -49,6 +49,13 @@
       <path d="M13 5.5h4v4" />
     </template>
 
+    <!-- Perp Portfolio (Wallet / Ledger) -->
+    <template v-else-if="name === 'perp_portfolio'">
+      <rect x="2.8" y="4.5" width="14.4" height="11" rx="2" />
+      <path d="M12.5 10h4.7" />
+      <circle cx="13.8" cy="10" r="0.8" fill="currentColor" stroke="none" />
+    </template>
+
     <!-- Portfolio (Crosshair Target) -->
     <template v-else-if="name === 'targets'">
       <circle cx="10" cy="10" r="6" />

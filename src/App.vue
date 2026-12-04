@@ -91,9 +91,9 @@
           Withdraw
         </button>
         <button
-          @click="protocolStore.openFundsModal('deposit')"
+          @click="navigateTo('perp_portfolio')"
           class="h-8 px-3 rounded-lg bg-[#0D1017] border border-white/[0.08] hover:border-white/[0.18] text-xs font-mono font-bold tabular-nums text-white transition-colors"
-          title="Real balance in Phoenix PDA (Mainnet)"
+          title="Open Phoenix Perp Portfolio"
         >
           {{ protocolStore.phoenixEquityUsd.toFixed(2) }} $
         </button>
@@ -118,7 +118,7 @@
 
       <!-- Main Content Area -->
       <main ref="mainContent" class="flex-1 h-full overflow-y-auto w-full pt-14 md:pt-0 bg-[#090B0F]" role="main">
-        <div class="mx-auto flex flex-col" :class="currentToolKey === 'targetsperp' ? 'max-w-[1800px]' : 'max-w-[1400px]'">
+        <div class="mx-auto flex flex-col" :class="currentToolKey === 'targetsperp' ? 'max-w-[1800px]' : currentToolKey === 'perp_portfolio' ? 'max-w-[1600px]' : 'max-w-[1400px]'">
           <RouterView v-slot="{ Component }">
             <transition name="page" mode="out-in">
               <component :is="Component" :key="$route.path" @navigate="navigateTo" />

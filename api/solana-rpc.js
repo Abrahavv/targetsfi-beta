@@ -10,7 +10,7 @@ const LAMPORTS_PER_SOL = 1_000_000_000;
 function getServerRpcUrl() {
   const heliusKey = process.env.HELIUS_API_KEY;
   if (heliusKey && typeof heliusKey === 'string' && heliusKey.trim().length > 0) {
-    return `https://mainnet.helius-rpc.com/?api-key=${heliusKey.trim()}`;
+    return `https://mainnet.helius-rpc.com/?api-key=${encodeURIComponent(heliusKey.trim())}`;
   }
   return 'https://api.mainnet-beta.solana.com';
 }

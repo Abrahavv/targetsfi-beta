@@ -166,8 +166,8 @@
 <script setup>
 import { ref, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
 import Chart from 'chart.js/auto';
-import * as XLSX from 'xlsx';
 import { useI18n } from '../i18n.js';
+import { rustApi } from '../core/rust/targetsfiBridge.js';
 
 const { t, lang } = useI18n();
 
@@ -187,6 +187,7 @@ const resultadoFinal = ref({ capitalFinal: 0, gananciaTotal: 0, porcentajeGananc
 // Resultados Adicionales
 const multiplicadorX = ref(0);
 const multiplicadorPct = ref(0);
+const wasmCompoundFinal = ref(null);
 
 // Variables para instancias de Chart.js
 let capitalChartInstance = null;
@@ -241,6 +242,17 @@ const calcularInteresCompuesto = () => {
     // Cálculos adicionales
     multiplicadorX.value = ultimo.capitalFinal / cap;
     multiplicadorPct.value = (ultimo.capitalFinal / cap) * 100;
+
+    rustApi.calcCompound({
+      principal: cap,
+      rate_pct_per_period: Number(interes.value) || 0,
+      periods: t,
+      contribution_per_period: 0,
+    }).then((res) => {
+      wasmCompoundFinal.value = Number.isFinite(res?.final_balance) ? res.final_balance : null;
+    }).catch(() => {
+      wasmCompoundFinal.value = null;
+    });
 
     loading.value = false;
     mostrarResultados.value = true;
@@ -315,8 +327,9 @@ const inicializarGraficos = () => {
   });
 };
 
-// --- EXCEL ---
-const exportarAExcel = () => {
+// --- EXCEL (Lazy-loaded on demand) ---
+const exportarAExcel = async () => {
+  const XLSX = await import('xlsx');
   const worksheetData = [
     [t('ic.period'), t('ic.startCapital'), t('ic.endCapital'), t('ic.periodEarnings'), t('ic.accumulatedEarnings')],
     ...resultados.value.map(f => [f.periodo, f.capitalInicial, f.capitalFinal, f.gananciaPeriodo, f.gananciaAcumulada])

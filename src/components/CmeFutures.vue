@@ -113,10 +113,15 @@
               <span class="text-[10px] font-mono text-zinc-400">Winrate BE: {{ breakEvenWinrate.toFixed(1) }}%</span>
             </div>
             <div class="kpi-card">
-              <span class="kpi-label">Comisiones</span>
+              <span class="kpi-label">Commissions</span>
               <span class="text-base font-bold font-mono text-amber-300">${{ totalFeesUsd.toFixed(2) }}</span>
               <span class="text-[10px] font-mono text-zinc-400">${{ feePerContract }}/ct</span>
             </div>
+          </div>
+
+          <div v-if="wasmParityContracts !== null" class="flex items-center justify-between px-3 py-1.5 rounded-lg bg-emerald-500/5 border border-emerald-500/20 text-[10.5px] font-mono text-zinc-400">
+            <span>Rust WASM CME Parity</span>
+            <span class="text-emerald-400 font-bold">{{ wasmParityContracts }} contracts</span>
           </div>
         </div>
       </div>
@@ -127,6 +132,7 @@
 <script setup>
 import { ref, computed, watch } from 'vue'
 import { useTraderStore } from '../stores/trader.js'
+import { rustApi } from '../core/rust/targetsfiBridge.js'
 
 const traderStore = useTraderStore()
 
@@ -162,6 +168,27 @@ const realRiskPct = computed(() => (accountBalance.value > 0 ? (totalRiskUsd.val
 const netProfitUsd = computed(() => Math.max(0, exactContracts.value * Math.max(0, Number(tpPoints.value) || 0) * activeContract.value.pointValue - totalFeesUsd.value))
 const netRR = computed(() => (totalRiskUsd.value > 0 ? netProfitUsd.value / totalRiskUsd.value : 0))
 const breakEvenWinrate = computed(() => (netRR.value > 0 ? (1 / (1 + netRR.value)) * 100 : 0))
+
+const wasmParityContracts = ref(null)
+watch(
+  [accountBalance, riskPercent, slPoints, activeContract],
+  async () => {
+    try {
+      const stopTicks = (Number(slPoints.value) || 0) / Math.max(1e-6, activeContract.value.tickSize)
+      const res = await rustApi.calcCmeFutures({
+        account_usd: Number(accountBalance.value) || 0,
+        risk_pct: Number(riskPercent.value) || 0,
+        stop_ticks: stopTicks,
+        tick_value_usd: activeContract.value.tickValue,
+        margin_per_contract_usd: activeContract.value.intradayMargin,
+      })
+      wasmParityContracts.value = Number.isFinite(res?.contracts) ? res.contracts : null
+    } catch {
+      wasmParityContracts.value = null
+    }
+  },
+  { immediate: true },
+)
 </script>
 
 <style scoped>

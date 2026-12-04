@@ -40,6 +40,10 @@
             "destination": "/api/tokens?path=:path*"
         },
         {
+            "source": "/api/rpc",
+            "destination": "/api/rpc"
+        },
+        {
             "source": "/api/solana-rpc",
             "destination": "/api/solana-rpc"
         },

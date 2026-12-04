@@ -189,6 +189,7 @@
 import { ref, watch, onMounted } from 'vue';
 import { useI18n } from '../i18n.js';
 import { useTraderStore } from '../stores/trader.js';
+import { rustApi } from '../core/rust/targetsfiBridge.js';
 
 const { t } = useI18n();
 const traderStore = useTraderStore();
@@ -208,6 +209,7 @@ onMounted(() => {
 })
 
 const evDollar = ref('40.00');
+const wasmKellyPct = ref(null);
 const evPercent = ref('0.40');
 
 const tableData = [
@@ -258,6 +260,17 @@ function calculateEV() {
 
   evDollar.value = expectedValue.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   evPercent.value = expectedValuePercent.toFixed(2);
+
+  rustApi.calcEvKelly({
+    win_rate_pct: wr,
+    avg_win_r: rr,
+    avg_loss_r: 1,
+    trades_count: 100,
+  }).then((res) => {
+    wasmKellyPct.value = Number.isFinite(res?.kelly_fraction_pct) ? res.kelly_fraction_pct : null;
+  }).catch(() => {
+    wasmKellyPct.value = null;
+  });
 }
 
 /* ─────────── STREAK PROBABILITY DATA ─────────── */
