@@ -310,7 +310,10 @@ function updateSEO() {
     key === 'streak'     ? 'streakProbability'    :
     'documentacion'
   )
-  const pageTitle = t(labelKey)
+  const pageTitle =
+    key === 'perp_portfolio' ? 'Perp Portfolio' :
+    key === 'agent_audit'    ? 'Agent Audit'    :
+    t(labelKey)
   document.title = `${pageTitle} | TargetsFi`
 
   const descKey = 'home.desc' + key.charAt(0).toUpperCase() + key.slice(1)

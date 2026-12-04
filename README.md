@@ -1,96 +1,198 @@
 # TargetsFi
 
-**Institutional Execution, Multi-Subaccount Portfolio & Quantitative Risk Layer for Phoenix CLOB on Solana Mainnet**  
-100% Non-Custodial · Native on **Phoenix Trade Perps** (`@ellipsis-labs/rise`) · **Rust WASM** (`<1ms`) · **Zero-Trust Helius RPC** · Licensed under **Apache-2.0**.
+**Institutional execution, risk discipline, and quantitative orderflow intelligence for Phoenix CLOB on Solana Mainnet.**
 
-TargetsFi upgrades raw CLOB trading on Solana into an institutional-grade execution and analytics suite: **1-Tx Atomic V0 Brackets (Entry + OCO TP/SL)**, **1-Tx Dual-Leg Statistical Arbitrage**, **Live Multi-Subaccount Portfolio with Ghost Mode**, **Paginated On-Chain Trade Auditing**, and a **Fail-Closed Rust WASM Risk Engine** — with **zero custom smart contracts, zero custom PDAs, and zero custody risk**.
+| | |
+| --- | --- |
+| **Live app** | https://targetsfi-beta.vercel.app (Solana Mainnet-Beta + `/agents` Certificate in Demo Mode) |
+| **Phoenix Perps Program (Mainnet)** | [`EtrnLzgbS7nMMy5fbD42kXiUzGg8XQzJ972Xtk1cjWih`](https://solscan.io/account/EtrnLzgbS7nMMy5fbD42kXiUzGg8XQzJ972Xtk1cjWih) |
+| **Flight BuilderState PDA (Mainnet)** | [`91WXQNPPXqoqGgsZXAhcGT7oDoFFEZSxSgHHUrVhfdve`](https://solscan.io/account/91WXQNPPXqoqGgsZXAhcGT7oDoFFEZSxSgHHUrVhfdve) (`F1ightu9cujFYo34k9CabifLrJT8qzfDVM2Q7BqhJn2W`) |
+| **Source** | https://github.com/Abrahavv/targetsfi-beta |
+| **License** | Apache-2.0 |
+
+> ### `Mainnet-live on Phoenix CLOB · Rust WASM (<1ms) · 15/15 Rust tests + 23/23 JS/Fuzz tests passing · 0 Clippy warnings`
+>
+> TargetsFi is **100% native on Phoenix Trade Perps (`@ellipsis-labs/rise` + Phoenix Flight Builder)** on **Solana Mainnet-Beta**: zero custom smart contracts, zero custom PDAs, and zero protocol custody. Every transaction is compiled client-side, verified against a fail-closed **Program ID Allowlist Gate** (`assertTransactionSafety`), simulated via **Zero-Trust Helius RPC (`/api/rpc`)**, and signed directly by the user's wallet (`Solflare`, `Phantom`, `Backpack`, or Wallet Standard).
+>
+> The quantitative risk engine (`crates/targetsfi-quant` + `crates/targetsfi-wasm`) runs locally in the browser in **WebAssembly (`<1ms`)** with **15 passing / 0 failing** unit tests and **0 `cargo clippy` warnings**. The JavaScript/Solana verification suite (`npm run verify`) runs **23 passing / 0 failing** tests — including **800+ fuzzed adversarial transactions/inputs** and an automated **post-build bundle secret scanner** guaranteeing zero leaked RPC or API keys in `dist/assets/*.js`.
+>
+> **Honest Mainnet vs. Demo boundary:** `/perp`, `/portfolio` (including Ghost Mode), `/delta`, `/liquidity-heatmap`, `/trading-journal`, `/targets-spot`, `/stonks`, and all 5 Rust WASM calculators operate on **live Solana Mainnet data and real transactions**. In `/agents` (**Phoenix Agent Auditor & Leaderboard**), on-chain wallet scoring is **live Mainnet**, while **Trust Certificate issuance/purchase is explicitly `DEMO MODE`** (simulated, zero Mainnet USDC charged).
 
 ---
 
-## Architecture
+## 1. What it is
+
+**In one sentence:** TargetsFi turns Phoenix CLOB into an institutional trading desk that enforces your ROI targets and daily loss limits mathematically, exposes microstructure Phoenix's native UI hides (**HVN, Heavy Absorption, MBO DOM, multi-venue Binance + Hyperliquid + Phoenix liquidity**), executes complex brackets in **1 atomic transaction**, and audits traders and autonomous agents directly on-chain.
+
+### Six capabilities Phoenix Native UI does not have
+
+| Differentiator | What Phoenix Native UI gives you | What TargetsFi gives you |
+| :--- | :--- | :--- |
+| **1. ROI Targets Discipline & Monthly Calendar** | Raw order ticket; zero drawdown or overtrading protection | **Real Mon–Fri Monthly Trading Calendar** showing actual past-day Phoenix PnL/ROI (including yesterday), live today progress, compounded daily targets (`+5% / +10% / +15%`), plus fail-closed **Rust WASM Daily Loss Lock & Goal Lock** |
+| **2. Institutional Orderflow (HVN · Heavy Absorption · MBO DOM)** | Standard price chart + basic L2 book | Live **High Volume Nodes (HVN)**, **Heavy Absorption** cluster detection (iceberg/whale fills absorbing aggressive flow), **5m/Session CVD**, **OBI**, and synchronized **MBO DOM** depth ladder |
+| **3. Cross-Venue Liquidity Map (`/liquidity-heatmap`)** | Single-venue Phoenix book only | Aggregated **Binance + Hyperliquid + Phoenix** orderbook walls & 200-bin Rust WASM liquidation density pools with 1-click routing into `/perp` or `/delta` |
+| **4. 1-Tx Atomic OCO Brackets & Dual-Leg Stat-Arb** | 3–4 separate transactions & wallet popups (leg-risk) | **1 Atomic V0 Transaction**: `ComputeBudget` + `ConditionalOrders` init + Entry + native **OCO TP/SL** (`/perp`), or **1-Tx Dual-Leg Beta-Neutral Pair** (`/delta`) with OLS Beta, OU Half-Life & Hurst filter (`H < 0.50`) |
+| **5. Multi-Subaccount Portfolio + Ghost Mode + Paginated Journal** | Basic history list; no quant audit | Live **`/portfolio`** (`Value`, `Cum PnL`, `Daily PnL`, Margin Health, Exposure Breakdown, `?ghost=<WALLET>`) + cursor-paginated **`/trading-journal`** with TWAP closed-trade aggregation & exact VWAP reconstruction |
+| **6. Phoenix Agent Auditor & Trust Leaderboard (`/agents`)** | No agent trust scoring | Live on-chain **0–100 Trust Score** (Profit Factor, Win Rate, Drawdown, Margin Health, Track Record), **Certified Leaderboard**, and verifiable **Demo Trust Certificate** |
+
+---
+
+## 2. The problem, with sources
+
+Active perpetuals traders and autonomous Solana agents fail for four structural reasons — not lack of leverage:
+
+1. **Uncontrolled tilt & daily drawdown spirals:** Retail leveraged accounts overwhelmingly lose money due to overtrading and lack of hard daily stop limits (ESMA retail CFD/derivatives disclosures consistently report **74%–89%** of retail accounts lose money trading leveraged products). Native DEX UIs have zero built-in session target discipline or fail-closed daily drawdown lock.
+2. **Multi-transaction legging risk on CLOBs:** Placing an entry, a take-profit ladder, and a conditional stop-loss on a native CLOB UI requires **3–4 separate wallet signatures**. In fast markets, partial fills or rejected follow-up txs leave positions naked without stop-loss protection.
+3. **Microstructure blindness:** Standard candlestick charts hide where institutional liquidity actually sits. Without **HVN (High Volume Nodes)**, **Heavy Absorption**, **MBO DOM**, and cross-venue **Binance + Hyperliquid + Phoenix** liquidity maps, traders routinely enter directly into resting sell walls or stop-hunt pockets.
+4. **Unverified agent & trader track records:** As autonomous trading agents proliferate on Solana, there is no standardized, tamper-resistant way to verify an agent's true risk-adjusted performance (Profit Factor, Drawdown against real equity, Margin Health) directly from Phoenix CLOB fills rather than cherry-picked screenshots.
+
+---
+
+## 3. How it works
 
 ```mermaid
-flowchart LR
-  UI["Vue 3 + Pinia Terminal UI"] --> WASM["Rust WASM Engine (<1ms)<br/>targetsfi-quant / targetsfi-wasm"]
-  WASM --> Router["Atomic V0 Tx Router<br/>@ellipsis-labs/rise + Flight 2bps"]
-  Router --> Gate["Fail-Closed Allowlist Gate<br/>assertTransactionSafety + Pre-Flight Sim"]
-  Gate --> Wallet["Solflare / Wallet Standard"]
-  Wallet --> RPC["Zero-Trust Helius Proxy (/api/rpc)"]
-  RPC --> Solana["Solana Mainnet-Beta<br/>Phoenix Perps (EtrnLzgb...)"]
-```
-
-### Core Suite (8 Modules)
-- **`/perp` — Perp Terminal**: Single-asset perpetuals on Phoenix CLOB with compact Favorites ribbon, live WebSocket L2 + MBO DOM + CVD orderflow, 20-session compounding roadmap, Rust WASM `Max Daily Loss Lock`, and **1-Tx Atomic OCO TP/SL execution**. Clicking any open position or order switches the active chart immediately.
-- **`/portfolio` — Perp Portfolio**: Live Phoenix Perps portfolio dashboard (`Value`, `Cumulative PnL`, `Daily PnL` across `1D`–`All`), multi-subaccount `Summary` / `Account Health` / `Exposure Breakdown`, active `TP`/`SL` conditional orders, 1-click `ReduceOnly` position close, and read-only **Ghost Mode** (`/portfolio?ghost=<WALLET>`) to audit any Solana whale in real time.
-- **`/delta` — Delta Neutral**: Beta-neutral statistical pairs (`SOL/ETH`, `BTC/GOLD`, `NVDA/QQQ`, `SPCX/TSLA`, `HYPE/SOL`) with OLS minimum-variance beta, Ornstein-Uhlenbeck half-life ($\tau_{1/2}$), Hurst regime filter ($H < 0.50$), fail-closed Net-of-Cost Edge Gate, and **1-Tx Atomic Dual-Leg execution** + 1-click Delta Rebalance.
-- **`/liquidity-heatmap` — Liquidity Map**: Real-time L2 Bid/Ask liquidity walls and liquidation density bins (`wasm_compute_liq_map_bins`) with direct execution handoff to `/perp` and `/delta`.
-- **`/trading-journal` — On-Chain Journal**: Cursor-paginated Phoenix V2 fill history (`<= 5,000` fills), TWAP & multi-fill closed-trade aggregation, exact entry/exit VWAP reconstruction across longs/shorts/flips, and `<1ms` Rust WASM Profit Factor, Sharpe, Kelly, and Peak-to-Valley Drawdown against real account equity.
-- **`/targets-spot` — Targets Spot**: Spot accumulation tracker with live `Tokens.xyz` pricing and Solana wallet sync.
-- **`/stonks` — Target Stonks**: Automated Solana spot take-profit exit ladders powered by Jupiter Trigger orders.
-- **`/crypto-perp-calculator` (+ Forex, CME, EV/Kelly, Compound)**: 5 deterministic risk & sizing calculators backed 100% by compiled Rust WASM (`crates/targetsfi-quant/src/calculators.rs`).
-
----
-
-## Phoenix Native UI vs. TargetsFi Institutional Layer
-
-| Capability | Phoenix Native UI | TargetsFi Terminal & Router |
-| :--- | :--- | :--- |
-| **Bracket Execution (Entry + TP + SL)** | 3–4 separate transactions & wallet popups | **1 Atomic V0 Transaction** (1 signature, native OCO, 0 leg-risk) |
-| **Dual-Leg Stat-Arb Pairs (`/delta`)** | Manual 2-leg execution with legging risk | **1 Atomic Dual-Leg V0 Transaction** + Hurst & Net-Edge Gate |
-| **Pre-Sign Client Security** | Wallet simulation only | **Program ID Allowlist Gate + Mandatory RPC Pre-Flight** (`SystemProgram` blocked) |
-| **Compute & Priority Fees** | Static defaults | **Dynamic Simulated CU (`×1.25`) + Dynamic p75 Priority Fee** |
-| **Quant Risk & Sizing Engine** | Manual order entry | **Client-Side Rust WASM (`<1ms`)**: L2 VWAP impact, Daily Loss Lock, Kelly/Sharpe |
-| **RPC Secret Hygiene** | Client RPC URL | **Zero-Trust `/api/rpc` Helius Proxy** (16-method allowlist, 0 client keys) |
-| **Builder Attribution** | N/A | **Official Phoenix Flight CPI (`2 bps`)** with automatic self-fee guard |
-
----
-
-## Verifiable Solana Mainnet Proofs (Solscan)
-
-- **Phoenix Perps Program ID:** [`EtrnLzgbS7nMMy5fbD42kXiUzGg8XQzJ972Xtk1cjWih`](https://solscan.io/account/EtrnLzgbS7nMMy5fbD42kXiUzGg8XQzJ972Xtk1cjWih)
-- **Phoenix Flight Program ID:** [`F1ightu9cujFYo34k9CabifLrJT8qzfDVM2Q7BqhJn2W`](https://solscan.io/account/F1ightu9cujFYo34k9CabifLrJT8qzfDVM2Q7BqhJn2W)
-- **Router Builder Authority:** [`332xM3WW4ekckVhgLpRExdxoLw9byXgLtN8LNZVV4Uxt`](https://solscan.io/account/332xM3WW4ekckVhgLpRExdxoLw9byXgLtN8LNZVV4Uxt)
-- **Initialized Flight `BuilderStatePDA`:** [`91WXQNPPXqoqGgsZXAhcGT7oDoFFEZSxSgHHUrVhfdve`](https://solscan.io/account/91WXQNPPXqoqGgsZXAhcGT7oDoFFEZSxSgHHUrVhfdve)
-- **Fee Collector `TraderPDA`:** [`CqZNWXVN6uoJThG5eb1Ey8pZyhnCbQXXD99YpygUCf1A`](https://solscan.io/account/CqZNWXVN6uoJThG5eb1Ey8pZyhnCbQXXD99YpygUCf1A)
-- **Live Mainnet `SPY-PERP` Market Order (with active OCO TP `$730.98` / SL `$739.57`):** [`5Uz5VqQAqBwkFmarphARyqDGZKxffXu9qaGznqa84kut4QQFRAf8KdXS7QxdwpWg7weKrhMsoAMPSz5u8EAQTCew`](https://solscan.io/tx/5Uz5VqQAqBwkFmarphARyqDGZKxffXu9qaGznqa84kut4QQFRAf8KdXS7QxdwpWg7weKrhMsoAMPSz5u8EAQTCew)
-- **Live Mainnet `BTC-PERP` Atomic `ReduceOnly` Close:** [`477rkasL3MCXDvSxLwoHdcs8mEtJHqdJU9AYwrKS6s96YmEMsQqhh4qo2tKZRkyUwdFUpsogkyPhDMKTXu1tktE7`](https://solscan.io/tx/477rkasL3MCXDvSxLwoHdcs8mEtJHqdJU9AYwrKS6s96YmEMsQqhh4qo2tKZRkyUwdFUpsogkyPhDMKTXu1tktE7)
-- **Live Mainnet `BTC-PERP` Post-Only Maker Fill:** [`2fTpBHZeJ4ndvvNzNc5ofPRneUM5e5w48CCC1h53ao11X9fsvfJ3wZdfsqN7PtcXP9niLyPhZC84AYBWccEcp8mk`](https://solscan.io/tx/2fTpBHZeJ4ndvvNzNc5ofPRneUM5e5w48CCC1h53ao11X9fsvfJ3wZdfsqN7PtcXP9niLyPhZC84AYBWccEcp8mk)
-
----
-
-## Automated Verification & Formal Proofs
-
-Every security boundary, mathematical invariant, and bundle hygiene rule is backed by executable tests (see [PHOENIX_ROUTER_PROOFS.md](PHOENIX_ROUTER_PROOFS.md) and [AUDIT_REPORT.md](AUDIT_REPORT.md)):
-
-```bash
-# 1. Run Rust workspace unit tests (15/15 passing: orderbook VWAP, OCO conservation, stat-arb, NaN/Inf guards)
-cargo test --workspace
-
-# 2. Build production bundle + run all 23 JS/Solana property, fuzz, and zero-secret bundle tests
-npm run verify
+flowchart TD
+  A["Market Feeds<br/>Phoenix WS L2/MBO + Binance + Hyperliquid + Tokens.xyz"] --> B["Rust WASM Quant Engine (&lt;1ms)<br/>HVN · Absorption · VWAP Walk · OLS Beta · Hurst · RiskGate"]
+  B --> C{"Fail-Closed Risk Gate<br/>Daily Loss Lock · Goal Lock · Staleness &lt;5s · Net-Edge &gt;0"}
+  C -->|blocked| X["Execution Blocked<br/>Exact reason shown in UI"]
+  C -->|passed| D["Atomic V0 Tx Compiler (@ellipsis-labs/rise)<br/>1-Tx OCO Bracket (/perp) or Dual-Leg Pair (/delta) + Flight 2bps"]
+  D --> E["assertTransactionSafety Gate<br/>feePayer === User · Program ID Allowlist · SystemProgram Blocked"]
+  E --> F["Zero-Trust Helius RPC Proxy (/api/rpc)<br/>Pre-Flight Sim (CU x1.25 + p75 Priority Fee)"]
+  F --> G["Non-Custodial Wallet Sign (Solflare / Phantom / Backpack)<br/>Solana Mainnet-Beta · Phoenix Perps (EtrnLzgb...)"]
+  G --> H["Post-Trade Verification<br/>/portfolio (Ghost Mode) · /trading-journal · /agents Trust Score"]
 ```
 
 ---
 
-## Open-Source Stack
+## 4. Live Mainnet Evidence & Proofs
 
-| Layer | Technology |
-| :--- | :--- |
-| **Quant & Risk Engine** | Rust (`crates/targetsfi-quant`, `crates/targetsfi-wasm`, `crates/targetsfi-api`) → WebAssembly |
-| **On-Chain CLOB & Attribution** | `@ellipsis-labs/rise` (Phoenix Perps SDK, L2/MBO streams, Conditional OCO, Flight Builder) |
-| **Solana Execution & Signing** | `@solana/web3.js` v3 (V0 Transactions + ALTs), Solflare / Solana Wallet Standard |
-| **Frontend & Performance** | Vue 3, Pinia, Vue Router, Tailwind CSS, Chart.js, Vite + Slim PWA (`html2pdf`/`xlsx` lazy-loaded) |
-| **Zero-Trust Infrastructure** | Vercel Serverless Functions (`api/rpc.js`, `api/solana-rpc.js`, `api/tokens.js`, `api/helius-webhook.js`) |
+Every address and transaction below is verifiable directly on Solana Mainnet-Beta:
+
+| Item | Mainnet Address / Signature |
+| --- | --- |
+| **Phoenix Perps Program ID** | [`EtrnLzgbS7nMMy5fbD42kXiUzGg8XQzJ972Xtk1cjWih`](https://solscan.io/account/EtrnLzgbS7nMMy5fbD42kXiUzGg8XQzJ972Xtk1cjWih) |
+| **Phoenix Flight Program ID** | [`F1ightu9cujFYo34k9CabifLrJT8qzfDVM2Q7BqhJn2W`](https://solscan.io/account/F1ightu9cujFYo34k9CabifLrJT8qzfDVM2Q7BqhJn2W) |
+| **Router Builder Authority** | [`332xM3WW4ekckVhgLpRExdxoLw9byXgLtN8LNZVV4Uxt`](https://solscan.io/account/332xM3WW4ekckVhgLpRExdxoLw9byXgLtN8LNZVV4Uxt) |
+| **Initialized Flight `BuilderStatePDA`** | [`91WXQNPPXqoqGgsZXAhcGT7oDoFFEZSxSgHHUrVhfdve`](https://solscan.io/account/91WXQNPPXqoqGgsZXAhcGT7oDoFFEZSxSgHHUrVhfdve) |
+| **Fee Collector `TraderPDA`** | [`CqZNWXVN6uoJThG5eb1Ey8pZyhnCbQXXD99YpygUCf1A`](https://solscan.io/account/CqZNWXVN6uoJThG5eb1Ey8pZyhnCbQXXD99YpygUCf1A) |
+| **Mainnet `SPY-PERP` Entry + Active OCO TP/SL** | [`5Uz5VqQAqBwkFmarphARyqDGZKxffXu9qaGznqa84kut4QQFRAf8KdXS7QxdwpWg7weKrhMsoAMPSz5u8EAQTCew`](https://solscan.io/tx/5Uz5VqQAqBwkFmarphARyqDGZKxffXu9qaGznqa84kut4QQFRAf8KdXS7QxdwpWg7weKrhMsoAMPSz5u8EAQTCew) |
+| **Mainnet `BTC-PERP` Atomic `ReduceOnly` Close** | [`477rkasL3MCXDvSxLwoHdcs8mEtJHqdJU9AYwrKS6s96YmEMsQqhh4qo2tKZRkyUwdFUpsogkyPhDMKTXu1tktE7`](https://solscan.io/tx/477rkasL3MCXDvSxLwoHdcs8mEtJHqdJU9AYwrKS6s96YmEMsQqhh4qo2tKZRkyUwdFUpsogkyPhDMKTXu1tktE7) |
+| **Mainnet `BTC-PERP` Post-Only Maker Fill** | [`2fTpBHZeJ4ndvvNzNc5ofPRneUM5e5w48CCC1h53ao11X9fsvfJ3wZdfsqN7PtcXP9niLyPhZC84AYBWccEcp8mk`](https://solscan.io/tx/2fTpBHZeJ4ndvvNzNc5ofPRneUM5e5w48CCC1h53ao11X9fsvfJ3wZdfsqN7PtcXP9niLyPhZC84AYBWccEcp8mk) |
+| **Live Whale Ghost Mode Audit (`$2.3M+`)** | `/portfolio?ghost=G1ETRKzCnWB5Moa78Vph6pu5SZynbJQNW3a1y2xLegR` (`1,737` fills reconciled to `+$788,801` realized PnL) |
 
 ---
 
-## Local Development
+## 5. Built vs. Demo/Pilot vs. Roadmap
+
+`●` = applies · `—` = not claimed. Nothing aspirational is ticked.
+
+| Capability | Built & Tested (Mainnet) | Demo / Pilot Scope | Roadmap | Status Today |
+| :--- | :---: | :---: | :---: | :--- |
+| **`/perp` Atomic 1-Tx Bracket + OCO TP/SL + Favorites + Click-to-Chart** | ● | — | — | ✅ Live on Mainnet; `P1`/`P4`/`P6` verified (`<= 1232B`) |
+| **ROI Targets Discipline + Real Mon–Fri Monthly Calendar + Daily Loss Lock** | ● | — | — | ✅ Live in `TargetsPerp.vue` + Rust WASM `targetsfi-quant` |
+| **Orderflow Microstructure: HVN, Heavy Absorption, CVD, OBI & MBO DOM** | ● | — | — | ✅ Live WS/L2 + Rust WASM `orderflow_chart.rs` |
+| **`/liquidity-heatmap` Multi-Venue Map (Binance + Hyperliquid + Phoenix)** | ● | — | — | ✅ Live L2 walls + 200-bin Rust WASM liquidation density |
+| **`/delta` 1-Tx Dual-Leg Stat-Arb + Hurst Filter + Net-of-Cost Gate + 1-Click Rebalance** | ● | — | — | ✅ Live on Mainnet; `P2`/`P7` + Rust `stat_arb.rs` verified |
+| **`/portfolio` Multi-Subaccount Dashboard + Ghost Mode (`?ghost=`)** | ● | — | — | ✅ Live `1D`–`All` equity/PnL curves, margin health & 1-click close |
+| **`/trading-journal` Paginated Phoenix V2 Sync + TWAP Closed-Trade Aggregation** | ● | — | — | ✅ Live cursor pagination (`<= 5,000` fills) + Rust WASM KPIs |
+| **`/targets-spot`, `/stonks` (Jupiter Trigger) & 5 Rust WASM Risk Calculators** | ● | — | — | ✅ Live; all 5 calculators verified via `targetsfi-wasm` |
+| **Zero-Trust Helius Proxy (`/api/rpc`) + Anti-Leak Bundle Guard** | ● | — | — | ✅ 16-method allowlist; `0` client keys verified in `dist/` |
+| **`/agents` Phoenix Agent On-Chain Trust Scoring & Leaderboard** | ● (scoring) | ● (certificate purchase) | ● (on-chain NFT / cNFT minting) | 🟡 **On-chain audit is LIVE Mainnet; Certificate issuance is DEMO MODE (no Mainnet USDC charge)** |
+| **Custom On-Chain Smart Contracts / Custody Vaults** | — | — | — | ⛔ Intentionally omitted (100% native Phoenix PDAs = zero added protocol risk) |
+
+---
+
+## 6. Stack
+
+| Layer | Technology | Notes |
+| --- | --- | --- |
+| **Quant & Risk Engine** | **Rust** (`crates/targetsfi-quant`, `crates/targetsfi-wasm`, `crates/targetsfi-api`) | Compiled to WebAssembly (`144 kB` gzip); **15/15** tests passing, **0** Clippy warnings |
+| **CLOB & Attribution** | `@ellipsis-labs/rise` + Phoenix Flight Builder (`2 bps`) | Native `TraderPDA`, `ConditionalOrders` OCO, L2/MBO WebSockets |
+| **Solana Execution** | `@solana/web3.js` v3 + Wallet Standard (Solflare, Phantom, Backpack) | V0 transactions, ALTs, dynamic CU (`×1.25`), dynamic p75 priority fees |
+| **Zero-Trust Serverless** | Vercel Serverless Functions (`api/rpc.js`, `api/solana-rpc.js`, `api/tokens.js`, `api/wallet-pnl.js`, `api/helius-webhook.js`) | Server-only `HELIUS_API_KEY`, `TOKENS_XYZ_API_KEY`, constant-time `timingSafeEqual` |
+| **Frontend** | Vue 3, Pinia, Vue Router, Tailwind CSS, Chart.js, Vite + Slim PWA | On-demand lazy `xlsx`/`html2pdf` (`-1.37 MB` precache reduction) |
+
+---
+
+## 7. Repository Layout
+
+```text
+targetsfi-beta/
+├── api/
+│   ├── rpc.js                  # Zero-Trust Helius JSON-RPC proxy (16-method allowlist)
+│   ├── solana-rpc.js           # Read-only SOL / SPL / Token-2022 balance proxy
+│   ├── tokens.js               # Hardened Tokens.xyz v1 proxy
+│   ├── wallet-pnl.js           # On-chain Solana/Phoenix Perps wallet auditor
+│   ├── helius-webhook.js       # Constant-time authenticated Helius webhook indexer
+│   └── _lib/db.js              # Parameterized Neon PostgreSQL HTTP adapter
+├── crates/
+│   ├── targetsfi-quant/        # Core Rust math: orderbook VWAP, HVN/absorption, stat-arb, RiskGate, 5 calculators (15 tests)
+│   ├── targetsfi-wasm/         # wasm-bindgen bindings compiled into src/core/wasm/
+│   └── targetsfi-api/          # Optional Axum Rust daemon (/api/v1/agent/*)
+├── src/
+│   ├── components/
+│   │   ├── Home.vue            # Split 50/50 Obsidian Hero + live SOL-PERP CLOB depth + NavIcon Bento
+│   │   ├── TargetsPerp.vue     # /perp atomic OCO terminal + HVN/Absorption/MBO DOM + Mon-Fri Monthly Calendar
+│   │   ├── PhoenixPortfolio.vue# /portfolio multi-subaccount dashboard + Ghost Mode (?ghost=)
+│   │   ├── TargetBox.vue       # /delta atomic dual-leg stat-arb + Hurst & Net-Edge gate
+│   │   ├── LiquidityHeatmap.vue# /liquidity-heatmap (Binance + Hyperliquid + Phoenix)
+│   │   ├── TradingJournal.vue  # /trading-journal paginated Phoenix V2 sync + Rust WASM KPIs
+│   │   ├── AgentAudit.vue      # /agents Phoenix Agent Trust Auditor, Demo Certificate & Leaderboard
+│   │   ├── Targets.vue         # /targets-spot accumulation tracker
+│   │   └── Stonks.vue          # /stonks Jupiter Trigger exit ladders
+│   └── core/
+│       ├── domain/             # SolanaWalletService.js (assertTransactionSafety) & deepLinkSanitizer.js
+│       ├── phoenix/            # PhoenixNativeService.js & PhoenixPairEngine.js (TTL cache/dedup)
+│       ├── rust/               # targetsfiBridge.js (WASM-first bridge)
+│       └── wasm/               # Precompiled targetsfi_wasm_bg.wasm for zero-Rust Vercel builds
+├── tests/
+│   ├── router-properties.test.mjs  # P1–P7 property-based fuzz tests (800+ trials)
+│   ├── summit-invariants.test.mjs  # /api/rpc allowlist, 365d window bounds, webhook & dist/ anti-leak scan
+│   └── targetsfi.test.mjs          # Core router, proxy, and service integration tests
+├── AUDIT_REPORT.md             # Source-grounded trust-boundary security audit report
+├── PHOENIX_ROUTER_PROOFS.md    # Formal invariants (I-1..I-8) & resolved counterexamples
+├── SECURITY.md                 # Non-custodial & server-secret isolation policy
+└── public/llms.txt             # Machine-readable protocol specification for LLM agents
+```
+
+---
+
+## 8. Local Setup & Reproducible Verification
 
 ```bash
+# 1. Install dependencies
 npm install
-cp .env.example .env   # Set server-only HELIUS_API_KEY and TOKENS_XYZ_API_KEY (never prefix secrets with VITE_)
+
+# 2. Configure server-only secrets (NEVER prefix secrets with VITE_)
+cp .env.example .env
+
+# 3. Run Rust workspace tests & Clippy lints (15/15 passing, 0 warnings)
+cargo test --workspace
+cargo clippy --workspace --all-targets
+
+# 4. Run full production build + 23 JS/Solana property, fuzz & zero-secret bundle tests
+npm run verify
+
+# 5. Start local dev server (proxies /api/rpc to Helius server-side)
 npm run dev
 ```
 
-## License
-Copyright 2026 TargetsFi. Licensed under the **Apache License, Version 2.0**. See [LICENSE](LICENSE).
+---
+
+## 9. What this repository will not do
+
+- **No custody, no backend signers, no private keys:** TargetsFi never touches seed phrases or keypairs; funds live strictly inside the user's native Phoenix `TraderPDA`.
+- **No secret keys in `VITE_*` or client bundles:** Verified automatically by the post-build `dist/assets/*.js` scanner in `npm run verify`.
+- **No top-level `SystemProgram` transfers:** Unconditionally blocked by `assertTransactionSafety` before any wallet popup opens.
+- **No fake Mainnet billing for Demo features:** `/agents` Trust Certificate purchase is explicitly labelled **DEMO MODE** and never charges Mainnet USDC.
+- **No financial advice or guaranteed returns:** Compounding calendars and quant indicators are deterministic risk-discipline tools, not yield promises.
+
+---
+
+## 10. How TargetsFi differs from what already exists
+
+- **Phoenix Native UI** gives raw CLOB access, but requires 3–4 separate transactions for Entry + TP + SL, offers no HVN / Heavy Absorption / MBO DOM, no multi-venue liquidity map, no daily drawdown lock, and no monthly ROI calendar.
+- **Jupiter Perps / Drift** run AMM/hybrid liquidity models without Phoenix's native on-chain CLOB + Flight Builder attribution, and lack cross-venue Binance + Hyperliquid + Phoenix liquidity walls and statistical pairs (`/delta`) with Hurst regime gating.
+- **Hyperliquid** offers a fast L1 orderbook, but is off-Solana and provides neither non-custodial Solana wallet composability, client-side Rust WASM daily loss locks, nor on-chain agent trust auditing.
+
+**Summary:** *Phoenix provides Solana's fastest on-chain CLOB; TargetsFi adds the institutional risk discipline, microstructure visibility (HVN · Heavy Absorption · MBO DOM · Binance/Hyperliquid/Phoenix liquidity), 1-tx atomic execution, and verifiable on-chain auditing that serious traders and autonomous agents need to survive and scale.*

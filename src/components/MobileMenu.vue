@@ -78,6 +78,7 @@ const menuGroups = [
       { key: 'marketdelta',    label: 'Delta Neutral',    matchKeys: ['marketdelta', 'targetbox'] },
       { key: 'heatmap',        label: 'Liquidity Map' },
       { key: 'journaling',     label: 'On-Chain Journal' },
+      { key: 'agent_audit',    label: 'Agent Audit' },
     ],
   },
   {

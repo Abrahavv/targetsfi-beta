@@ -191,6 +191,7 @@ test('Router: resolves clean English paths without /en/ prefix', () => {
   assert.equal(getRoutePath('targetbox'), '/delta')
   assert.equal(getRoutePath('stonks'), '/stonks')
   assert.equal(getRoutePath('journaling'), '/trading-journal')
+  assert.equal(getRoutePath('agent_audit'), '/agents')
   assert.equal(getRoutePath('targets'), '/targets-spot')
   assert.equal(getRoutePath('unknown'), '/home')
 })

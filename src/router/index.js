@@ -10,6 +10,7 @@ const Stonks = () => import('../components/Stonks.vue')
 const RiskTerminal = () => import('../components/RiskTerminal.vue')
 const Targets = () => import('../components/Targets.vue')
 const PhoenixPortfolio = () => import('../components/PhoenixPortfolio.vue')
+const AgentAudit = () => import('../components/AgentAudit.vue')
 
 // Slugs por idioma para cada tool
 // Formato: { key, es, en, pt, component }
@@ -21,6 +22,7 @@ export const TOOL_ROUTES = [
   { key: 'stonks',         es: 'stonks',                       en: 'stonks',                   pt: 'stonks',                   component: Stonks },
   { key: 'heatmap',        es: 'mapa-de-calor-de-liquidez',    en: 'liquidity-heatmap',        pt: 'mapa-de-calor-de-liquidez',component: LiquidityHeatmap },
   { key: 'journaling',     es: 'diario-de-trading',            en: 'trading-journal',          pt: 'journaling-quant',         component: TradingJournal },
+  { key: 'agent_audit',    es: 'agents',                       en: 'agents',                   pt: 'agents',                   component: AgentAudit },
   { key: 'crypto_risk',    es: 'calculadora-riesgo-cripto',    en: 'crypto-risk-calculator',   pt: 'calculadora-risco-cripto', component: RiskTerminal },
   { key: 'dex',            es: 'calculadora-futuros-crypto',   en: 'crypto-perp-calculator',   pt: 'calculadora-futuros-cripto',component: RiskTerminal },
   { key: 'forex',          es: 'calculadora-lote-forex',       en: 'forex-lot-calculator',     pt: 'calculadora-lote-forex',   component: RiskTerminal },
@@ -102,6 +104,12 @@ export function getToolKey(route) {
 /** Get all slugs for a toolKey (for meta/SEO) */
 export function getSlugsForKey(toolKey) {
   return TOOL_ROUTES.find(t => t.key === toolKey) || null
+}
+
+if (import.meta.hot) {
+  import.meta.hot.accept(() => {
+    window.location.reload()
+  })
 }
 
 export default router

@@ -809,61 +809,111 @@
               </table>
             </div>
 
-            <!-- TAB 2: Full-Width 20-Session Compounding Roadmap (Real Equity + Real Daily ROI) -->
+            <!-- TAB 2: Real Mon-Fri Monthly Trading Calendar Roadmap (Actual Past PnL + Today Live + Future Targets) -->
             <div v-else class="p-4 space-y-3">
               <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
-                <span class="font-bold text-white">Roadmap +{{ goals.monthlyGoalPct }}% Monthly (20 Sessions)</span>
+                <div class="flex items-center gap-2">
+                  <span class="font-bold text-white">
+                    {{ compoundingPlan?.month_label || 'Monthly' }} Calendar · +{{ goals.monthlyGoalPct }}% ({{ compoundingPlan?.sessions || 20 }} Trading Days)
+                  </span>
+                </div>
                 <span v-if="compoundingPlan" class="text-zinc-400 font-mono text-[11px]">
-                  ${{ formatRoadEq(compoundingPlan.initial_capital_usd) }} to ${{ formatRoadEq(compoundingPlan.final_equity_usd) }} (+{{ compoundingPlan.daily_rate_pct.toFixed(2) }}%/day)
+                  Base ${{ formatRoadEq(compoundingPlan.initial_capital_usd) }} → Target ${{ formatRoadEq(compoundingPlan.final_equity_usd) }} (+{{ compoundingPlan.daily_rate_pct.toFixed(2) }}%/day)
                 </span>
               </div>
 
               <div v-if="!compoundingPlan?.rows?.length" class="py-6 text-center text-xs text-zinc-500">
-                Deposit USDC to Phoenix subaccount #0 to unlock your live 20-session compounding schedule.
+                Deposit USDC to Phoenix subaccount #0 to unlock your live monthly trading calendar.
               </div>
 
               <div v-else class="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 gap-2 font-mono tabular-nums text-[11px]">
                 <button
                   v-for="row in compoundingPlan.rows"
-                  :key="row.day"
+                  :key="row.dateKey"
                   @click="selectSessionDay(row.day)"
                   class="p-2.5 rounded-xl border text-left transition-colors space-y-0.5"
-                  :class="row.day === goals.currentSessionDay
+                  :class="row.status === 'today'
                     ? (todayNetPnlUsd >= 0
                         ? 'bg-emerald-500/15 border-emerald-400/50 text-white'
                         : 'bg-rose-500/15 border-rose-400/50 text-white')
-                    : row.day < goals.currentSessionDay
-                      ? 'bg-[#090B0F]/60 border-emerald-500/20 text-zinc-400'
+                    : row.status === 'past'
+                      ? (row.tradesCount > 0
+                          ? (row.actualPnlUsd >= 0
+                              ? 'bg-emerald-500/[0.07] border-emerald-500/25 text-zinc-200'
+                              : 'bg-rose-500/[0.07] border-rose-500/25 text-zinc-200')
+                          : 'bg-[#090B0F]/60 border-white/[0.05] text-zinc-500')
                       : 'bg-[#090B0F] border-white/[0.06] text-zinc-300 hover:border-white/20'"
                 >
                   <div class="flex items-center justify-between text-[10px]">
                     <span
                       class="font-bold"
-                      :class="row.day === goals.currentSessionDay
+                      :class="row.status === 'today'
                         ? (todayNetPnlUsd >= 0 ? 'text-emerald-300' : 'text-rose-300')
                         : 'text-zinc-400'"
                     >
-                      Day {{ row.day }}
+                      {{ row.weekday }} {{ row.shortDate }}
                     </span>
-                    <span v-if="row.day < goals.currentSessionDay" class="text-emerald-400 text-[9px]">OK</span>
                     <span
-                      v-else-if="row.day === goals.currentSessionDay"
+                      v-if="row.status === 'today'"
                       class="px-1 rounded font-bold text-[9px]"
                       :class="todayNetPnlUsd >= 0 ? 'bg-emerald-400 text-[#090B0F]' : 'bg-rose-400 text-[#090B0F]'"
                     >
                       TODAY
                     </span>
+                    <span
+                      v-else-if="row.status === 'past' && row.tradesCount > 0 && row.actualPnlUsd >= row.target_usd"
+                      class="px-1 rounded bg-emerald-500/20 text-emerald-300 text-[9px] font-bold"
+                    >
+                      HIT
+                    </span>
+                    <span
+                      v-else-if="row.status === 'past' && row.tradesCount > 0 && row.actualPnlUsd < 0"
+                      class="px-1 rounded bg-rose-500/20 text-rose-300 text-[9px] font-bold"
+                    >
+                      LOSS
+                    </span>
+                    <span
+                      v-else-if="row.status === 'past' && row.tradesCount === 0"
+                      class="text-zinc-600 text-[9px]"
+                    >
+                      IDLE
+                    </span>
+                    <span v-else class="text-zinc-500 text-[9px]">S{{ row.day }}</span>
                   </div>
-                  <div v-if="row.day === goals.currentSessionDay" class="text-xs font-bold" :class="todayNetPnlUsd >= 0 ? 'text-emerald-300' : 'text-rose-300'">
+
+                  <!-- Today: Live PnL + ROI -->
+                  <div v-if="row.status === 'today'" class="text-xs font-bold" :class="todayNetPnlUsd >= 0 ? 'text-emerald-300' : 'text-rose-300'">
                     {{ todayRoiPct >= 0 ? '+' : '' }}{{ todayRoiPct.toFixed(2) }}%
                     <span class="text-[10px]">({{ todayNetPnlUsd >= 0 ? '+' : '-' }}${{ Math.abs(todayNetPnlUsd).toFixed(2) }})</span>
                   </div>
-                  <div v-else class="text-xs font-bold text-emerald-300">
-                    +{{ compoundingPlan.daily_rate_pct.toFixed(2) }}%
-                    <span class="text-[10px] text-emerald-400/80">(+${{ row.target_usd.toFixed(2) }})</span>
+
+                  <!-- Past Day: Actual On-Chain Phoenix PnL & ROI -->
+                  <div v-else-if="row.status === 'past'" class="text-xs font-bold" :class="row.tradesCount === 0 ? 'text-zinc-500' : (row.actualPnlUsd >= 0 ? 'text-emerald-300' : 'text-rose-300')">
+                    <template v-if="row.tradesCount > 0">
+                      {{ row.actualRoiPct >= 0 ? '+' : '' }}{{ row.actualRoiPct.toFixed(2) }}%
+                      <span class="text-[10px]">({{ row.actualPnlUsd >= 0 ? '+' : '-' }}${{ Math.abs(row.actualPnlUsd).toFixed(2) }})</span>
+                    </template>
+                    <template v-else>
+                      $0.00 <span class="text-[9.5px] font-normal text-zinc-600">(no trades)</span>
+                    </template>
                   </div>
-                  <div class="text-[10px] text-zinc-500">
-                    {{ row.day === goals.currentSessionDay ? `Goal +${compoundingPlan.daily_rate_pct.toFixed(2)}% · ` : '' }}Eq ${{ formatRoadEq(row.end_equity) }}
+
+                  <!-- Future Day: Projected Compounded Target -->
+                  <div v-else class="text-xs font-bold text-emerald-300/90">
+                    +{{ compoundingPlan.daily_rate_pct.toFixed(2) }}%
+                    <span class="text-[10px] text-emerald-400/75">(+${{ row.target_usd.toFixed(2) }})</span>
+                  </div>
+
+                  <div class="text-[10px] text-zinc-500 truncate">
+                    <template v-if="row.status === 'past'">
+                      Goal +${{ row.target_usd.toFixed(2) }}{{ row.tradesCount > 0 ? ` · ${row.tradesCount} fills` : '' }}
+                    </template>
+                    <template v-else-if="row.status === 'today'">
+                      Goal +{{ compoundingPlan.daily_rate_pct.toFixed(2) }}% (+${{ row.target_usd.toFixed(2) }})
+                    </template>
+                    <template v-else>
+                      Proj Eq ${{ formatRoadEq(row.end_equity) }}
+                    </template>
                   </div>
                 </button>
               </div>
@@ -1454,20 +1504,67 @@ const maxDailyLossUsd = computed(() =>
 )
 
 const compoundingPlan = computed(() => {
-  const initial = effectiveEquityUsd.value
-  if (!(initial > 0)) return null
+  const currentEq = effectiveEquityUsd.value
+  if (!(currentEq > 0)) return null
   const monthly = Math.max(1, Number(goals.value.monthlyGoalPct) || 10)
-  const sessions = 20
+  const now = new Date()
+  const year = now.getFullYear()
+  const month = now.getMonth()
+  const todayKey = `${year}-${String(month + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+  const monthLabel = now.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })
+  const weekdays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+  const dailyMap = traderState.value?.dailyPnlByDate || {}
+
+  // Collect all Mon-Fri trading days of the current calendar month
+  const daysInMonth = new Date(year, month + 1, 0).getDate()
+  const bizDates = []
+  for (let d = 1; d <= daysInMonth; d++) {
+    const dt = new Date(year, month, d)
+    const dow = dt.getDay()
+    if (dow === 0 || dow === 6) continue
+    const dateKey = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`
+    bizDates.push({
+      dateKey,
+      weekday: weekdays[dow],
+      shortDate: dt.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
+      status: dateKey < todayKey ? 'past' : dateKey === todayKey ? 'today' : 'future',
+    })
+  }
+
+  const sessions = Math.max(1, bizDates.length)
   const dailyRate = Math.pow(1 + monthly / 100, 1 / sessions) - 1
+  const pastMtdPnl = bizDates
+    .filter((b) => b.status === 'past')
+    .reduce((sum, b) => sum + Number(dailyMap[b.dateKey]?.pnlUsd || 0), 0)
+  const initial = Math.max(1, currentEq - pastMtdPnl - (realizedToday.value || 0))
+
   const rows = []
   let eq = initial
-  for (let day = 1; day <= sessions; day += 1) {
+  bizDates.forEach((b, idx) => {
     const target_usd = eq * dailyRate
-    const end_equity = eq + target_usd
-    rows.push({ day, start_equity: eq, target_usd, end_equity })
+    const rec = dailyMap[b.dateKey] || { pnlUsd: 0, tradesCount: 0 }
+    const actualPnlUsd = Number(rec.pnlUsd || 0)
+    const tradesCount = Number(rec.tradesCount || 0)
+    const actualRoiPct = eq > 0 ? (actualPnlUsd / eq) * 100 : 0
+    const end_equity = b.status === 'past' && tradesCount > 0 ? Math.max(1, eq + actualPnlUsd) : eq + target_usd
+    rows.push({
+      day: idx + 1,
+      dateKey: b.dateKey,
+      weekday: b.weekday,
+      shortDate: b.shortDate,
+      status: b.status,
+      start_equity: eq,
+      target_usd,
+      end_equity,
+      actualPnlUsd,
+      actualRoiPct,
+      tradesCount,
+    })
     eq = end_equity
-  }
+  })
+
   return {
+    month_label: monthLabel,
     initial_capital_usd: initial,
     monthly_goal_pct: monthly,
     sessions,

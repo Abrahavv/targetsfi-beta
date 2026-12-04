@@ -477,27 +477,29 @@ function formatScannerSummary(preset, a, edgeScore) {
 
 export async function scanTop5PairsSnapshot() {
   await ensureWasmLoaded()
-  // Fast path: Rust targetsfi-api cached scanner (<1ms) — now scans the exact 5 Phoenix pairs!
-  try {
-    const rustRows = await rustApi.scannerTop5()
-    if (Array.isArray(rustRows) && rustRows.length > 0) {
-      const byId = new Map(rustRows.map((r) => [r.id, r]))
-      if (CURATED_PAIR_PRESETS.every((p) => byId.has(p.id))) {
-        const summaries = {}
-        let bestPresetId = CURATED_PAIR_PRESETS[0].id
-        let bestEdgeScore = -1
-        for (const p of CURATED_PAIR_PRESETS) {
-          const r = byId.get(p.id)
-          summaries[p.id] = formatScannerSummary(p, r.analytics, r.edge_score)
-          if (r.edge_score > bestEdgeScore) {
-            bestEdgeScore = r.edge_score
-            bestPresetId = p.id
+  // Fast path: optional remote Rust targetsfi-api cached scanner (skipped when unset to avoid 503 console noise)
+  if (import.meta.env?.VITE_TARGETSFI_API_URL) {
+    try {
+      const rustRows = await rustApi.scannerTop5()
+      if (Array.isArray(rustRows) && rustRows.length > 0) {
+        const byId = new Map(rustRows.map((r) => [r.id, r]))
+        if (CURATED_PAIR_PRESETS.every((p) => byId.has(p.id))) {
+          const summaries = {}
+          let bestPresetId = CURATED_PAIR_PRESETS[0].id
+          let bestEdgeScore = -1
+          for (const p of CURATED_PAIR_PRESETS) {
+            const r = byId.get(p.id)
+            summaries[p.id] = formatScannerSummary(p, r.analytics, r.edge_score)
+            if (r.edge_score > bestEdgeScore) {
+              bestEdgeScore = r.edge_score
+              bestPresetId = p.id
+            }
           }
+          return { summaries, bestPresetId }
         }
-        return { summaries, bestPresetId }
       }
-    }
-  } catch { }
+    } catch { }
+  }
 
   const client = getPhoenixClient()
   const candleEntries = await Promise.allSettled(

@@ -1046,6 +1046,7 @@ export async function fetchTraderRiskState(authorityAddress, subaccountIndex = 0
   let realizedPnlToday = 0
   let realizedPnlWeek = 0
   let realizedPnlMonth = 0
+  const dailyPnlByDate = {}
 
   const fills = fillsRes.status === 'fulfilled' && Array.isArray(fillsRes.value?.data) ? fillsRes.value.data : []
   const tradeHistory = []
@@ -1059,6 +1060,16 @@ export async function fetchTraderRiskState(authorityAddress, subaccountIndex = 0
       if (tsMs >= dayMs) realizedPnlToday += pnl
       if (tsMs >= weekMs) realizedPnlWeek += pnl
       if (tsMs >= monthMs) realizedPnlMonth += pnl
+      const d = new Date(tsMs)
+      if (!Number.isNaN(d.getTime())) {
+        const y = d.getFullYear()
+        const m = String(d.getMonth() + 1).padStart(2, '0')
+        const dd = String(d.getDate()).padStart(2, '0')
+        const dateKey = `${y}-${m}-${dd}`
+        if (!dailyPnlByDate[dateKey]) dailyPnlByDate[dateKey] = { pnlUsd: 0, tradesCount: 0 }
+        dailyPnlByDate[dateKey].pnlUsd = Number((dailyPnlByDate[dateKey].pnlUsd + pnl).toFixed(4))
+        dailyPnlByDate[dateKey].tradesCount += 1
+      }
     }
     if (tradeHistory.length < 60) {
       const sym = normalizePhoenixSymbol(f.symbol || f.marketSymbol || f.market || '')
@@ -1177,6 +1188,7 @@ export async function fetchTraderRiskState(authorityAddress, subaccountIndex = 0
     realizedPnlToday: Number(realizedPnlToday.toFixed(2)),
     realizedPnlWeek: Number(realizedPnlWeek.toFixed(2)),
     realizedPnlMonth: Number(realizedPnlMonth.toFixed(2)),
+    dailyPnlByDate,
     openPositions,
     openOrders,
     tradeHistory,

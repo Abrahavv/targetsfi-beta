@@ -56,6 +56,12 @@
       <circle cx="13.8" cy="10" r="0.8" fill="currentColor" stroke="none" />
     </template>
 
+    <!-- Agent Audit (Shield Check) -->
+    <template v-else-if="name === 'agent_audit'">
+      <path d="M10 2.8l5.8 2.4v4.6c0 3.7-2.4 6.5-5.8 7.6-3.4-1.1-5.8-3.9-5.8-7.6V5.2L10 2.8z" />
+      <path d="M7.5 10.2l1.8 1.8 3.4-3.6" />
+    </template>
+
     <!-- Portfolio (Crosshair Target) -->
     <template v-else-if="name === 'targets'">
       <circle cx="10" cy="10" r="6" />
