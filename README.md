@@ -35,6 +35,14 @@
 | **5. Multi-Subaccount Portfolio + Ghost Mode + Paginated Journal** | Basic history list; no quant audit | Live **`/portfolio`** (`Value`, `Cum PnL`, `Daily PnL`, Margin Health, Exposure Breakdown, `?ghost=<WALLET>`) + cursor-paginated **`/trading-journal`** with TWAP closed-trade aggregation & exact VWAP reconstruction |
 | **6. Phoenix Agent Auditor & Trust Leaderboard (`/agents`)** | No agent trust scoring | Live on-chain **0–100 Trust Score** (Profit Factor, Win Rate, Drawdown, Margin Health, Track Record), **Certified Leaderboard**, and verifiable **Demo Trust Certificate** |
 
+### Complete Spot & Quantitative Toolset
+
+| Module | Data Source & Engine | Key Capabilities |
+| :--- | :--- | :--- |
+| **`/targets-spot` — Targets Spot** ([`Targets.vue`](src/components/Targets.vue)) | **Tokens.xyz API v1** (`/api/tokens`) + **Rust WASM** (`wasm_evaluate_targets_portfolio`) | Multi-asset spot accumulation goals, live token search & pricing, `Current Holdings` / `Portfolio Target` / `Unrealized PnL` / `Overall Progress %` evaluation, sorting (progress/value/date), and JSON backup import/export |
+| **`/stonks` — Target Stonks** ([`Stonks.vue`](src/components/Stonks.vue)) | **DexScreener Live Feed** (Solana tokens & mint lookup) | Market-cap exit-ladder planner across `1–6` target tranches, 5 strategy presets (`Single Target`, `Conservative`, `Balanced`, `Aggressive`, `Moonbag`), net payout after fees/slippage, moonbag %, **Liquidity Impact Guard**, and shareable plan URLs |
+| **5 Deterministic Risk Calculators** ([`RiskTerminal.vue`](src/components/RiskTerminal.vue)) | **Rust WASM** (`crates/targetsfi-quant/src/calculators.rs`) | **Crypto Perp** (`/crypto-perp-calculator`, with 1-click `/perp` handoff), **Forex / FX** (`/forex-lot-calculator`, net of round-trip broker commissions), **CME / RWA Futures** (`/cme-futures-calculator`: `MNQ`, `MES`, `MGC`, `NQ`, `ES`, `GC`, `CL`), **Expected Value + Kelly + Loss-Streak Matrix** (`/expected-value-calculator`), and **Compound Interest** (`/compound-interest-calculator`, Chart.js + lazy `.xlsx` export) |
+
 ---
 
 ## 2. The problem, with sources
@@ -95,7 +103,7 @@ Every address and transaction below is verifiable directly on Solana Mainnet-Bet
 | **`/delta` 1-Tx Dual-Leg Stat-Arb + Hurst Filter + Net-of-Cost Gate + 1-Click Rebalance** | ● | — | — | ✅ Live on Mainnet; `P2`/`P7` + Rust `stat_arb.rs` verified |
 | **`/portfolio` Multi-Subaccount Dashboard + Ghost Mode (`?ghost=`)** | ● | — | — | ✅ Live `1D`–`All` equity/PnL curves, margin health & 1-click close |
 | **`/trading-journal` Paginated Phoenix V2 Sync + TWAP Closed-Trade Aggregation** | ● | — | — | ✅ Live cursor pagination (`<= 5,000` fills) + Rust WASM KPIs |
-| **`/targets-spot`, `/stonks` (Jupiter Trigger) & 5 Rust WASM Risk Calculators** | ● | — | — | ✅ Live; all 5 calculators verified via `targetsfi-wasm` |
+| **`/targets-spot`, `/stonks` & 5 Rust WASM Risk Calculators** | ● | — | — | ✅ Live (`Tokens.xyz` + `DexScreener` + `targetsfi-wasm` parity across all 5 calculators) |
 | **Zero-Trust Helius Proxy (`/api/rpc`) + Anti-Leak Bundle Guard** | ● | — | — | ✅ 16-method allowlist; `0` client keys verified in `dist/` |
 | **`/agents` Phoenix Agent On-Chain Trust Scoring & Leaderboard** | ● (scoring) | ● (certificate purchase) | ● (on-chain NFT / cNFT minting) | 🟡 **On-chain audit is LIVE Mainnet; Certificate issuance is DEMO MODE (no Mainnet USDC charge)** |
 | **Custom On-Chain Smart Contracts / Custody Vaults** | — | — | — | ⛔ Intentionally omitted (100% native Phoenix PDAs = zero added protocol risk) |
@@ -138,8 +146,9 @@ targetsfi-beta/
 │   │   ├── LiquidityHeatmap.vue# /liquidity-heatmap (Binance + Hyperliquid + Phoenix)
 │   │   ├── TradingJournal.vue  # /trading-journal paginated Phoenix V2 sync + Rust WASM KPIs
 │   │   ├── AgentAudit.vue      # /agents Phoenix Agent Trust Auditor, Demo Certificate & Leaderboard
-│   │   ├── Targets.vue         # /targets-spot accumulation tracker
-│   │   └── Stonks.vue          # /stonks Jupiter Trigger exit ladders
+│   │   ├── Targets.vue         # /targets-spot accumulation tracker (Tokens.xyz + Rust WASM)
+│   │   ├── Stonks.vue          # /stonks DexScreener MC exit-ladder planner + Liquidity Guard
+│   │   └── RiskTerminal.vue    # 5 Rust WASM calculators (Perp, Forex, CME/RWA, EV/Kelly, Compound)
 │   └── core/
 │       ├── domain/             # SolanaWalletService.js (assertTransactionSafety) & deepLinkSanitizer.js
 │       ├── phoenix/            # PhoenixNativeService.js & PhoenixPairEngine.js (TTL cache/dedup)

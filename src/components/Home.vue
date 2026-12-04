@@ -383,8 +383,8 @@ const coreTools = [
   {
     key: 'stonks',
     title: 'Target Stonks',
-    badge: 'Jupiter',
-    desc: 'Automated Solana spot take-profit exit ladders powered by Jupiter Trigger orders.',
+    badge: 'DexScreener',
+    desc: 'Solana spot & meme market-cap exit-ladder planner with live DexScreener telemetry and liquidity guard.',
   },
   {
     key: 'dex',

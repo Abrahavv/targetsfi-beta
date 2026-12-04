@@ -1,6 +1,6 @@
 # TargetsFi — Institutional Execution, Portfolio & Quant Terminal on Solana (Phoenix CLOB)
 
-> Non-custodial perpetuals execution (`/perp`), live multi-subaccount portfolio & Ghost Mode auditing (`/portfolio`), beta-neutral statistical arbitrage (`/delta`), L2 liquidity wall intelligence (`/liquidity-heatmap`), verified on-chain trade journaling (`/trading-journal`), spot accumulation targets (`/targets-spot`), Jupiter Trigger exit ladders (`/stonks`), and Rust WASM risk calculators powered by `targetsfi-quant` + `targetsfi-wasm` + `targetsfi-api` over Phoenix Perps (`@ellipsis-labs/rise`) and Zero-Trust Helius RPC (`/api/rpc`).
+> Non-custodial perpetuals execution (`/perp`), live multi-subaccount portfolio & Ghost Mode auditing (`/portfolio`), beta-neutral statistical arbitrage (`/delta`), L2 liquidity wall intelligence (`/liquidity-heatmap`), verified on-chain trade journaling (`/trading-journal`), spot accumulation targets (`/targets-spot`), DexScreener market-cap exit-ladder planning (`/stonks`), and 5 Rust WASM risk calculators powered by `targetsfi-quant` + `targetsfi-wasm` + `targetsfi-api` over Phoenix Perps (`@ellipsis-labs/rise`) and Zero-Trust Helius RPC (`/api/rpc`).
 
 ## Agent & Client Execution Protocol (Zero Custody & Flight Attribution)
 - Users and autonomous agents sign all transactions client-side with their own Solana keypair / Wallet Standard provider into native Phoenix Trader PDAs (`subaccountIndex = 0` cross or `subaccountIndex > 0` isolated). Zero custom smart contracts, zero protocol custody.
@@ -15,7 +15,7 @@
 - `/liquidity-heatmap` — Real-time L2 Bid/Ask liquidity density & walls with direct routing to `/perp` and `/delta`.
 - `/trading-journal` — Paginated V2 Phoenix CLOB fill sync (`nextCursor`), TWAP closed-trade aggregation, exact entry/exit VWAP reconstruction, and Rust WASM Profit Factor / Sharpe / Drawdown analytics (`/trading-journal?wallet=<WALLET>`).
 - `/targets-spot` — Spot accumulation targets powered by live `Tokens.xyz` pricing (`/api/tokens`).
-- `/stonks` — Solana spot take-profit exit ladders with Jupiter Trigger integration.
+- `/stonks` — Solana spot & meme market-cap exit-ladder planner powered by live DexScreener telemetry and liquidity impact guards.
 
 ## Serverless & Rust Agent Endpoints
 - `POST /api/rpc` — Zero-Trust Helius Mainnet JSON-RPC 2.0 proxy (16-method allowlist, batch `<= 5`, `<= 64 KB`, server-only `HELIUS_API_KEY`).
