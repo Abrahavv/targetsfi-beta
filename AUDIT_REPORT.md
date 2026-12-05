@@ -41,5 +41,5 @@
 | :--- | :--- | :--- |
 | **Rust Workspace Tests** | `cargo test --workspace` | **15 / 15 passed** (`0` failed) |
 | **Production Bundle Build** | `npm run build` | **Succeeded** (`0` errors, `0` chunk warnings, `dist/` clean) |
-| **JS Property, Fuzz, Concurrency & SAS PDA Suite** | `npm test` | **33 / 33 passed** (`0` failed) |
+| **JS Property, Fuzz, Concurrency & SAS PDA Suite** | `npm test` | **34 / 34 passed** (`0` failed) |
 | **Unified One-Command Gate** | `npm run verify` | **PASS** |

@@ -1,5 +1,5 @@
 import { reactive } from 'vue'
-import { getPhoenixClient } from '../phoenix/PhoenixPairEngine.js'
+import { getExchangeSnap } from '../phoenix/PhoenixNativeService.js'
 
 const CACHE_KEY = 'tfx_phoenix_icons_v1'
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000
@@ -37,7 +37,7 @@ export async function refreshCoinIconsFromApi(extraSymbols = []) {
 
   fetchPromise = (async () => {
     try {
-      const snap = await getPhoenixClient().api.exchange().getSnapshot()
+      const snap = await getExchangeSnap()
       if (Array.isArray(snap?.markets)) {
         const fresh = {}
         for (const m of snap.markets) {

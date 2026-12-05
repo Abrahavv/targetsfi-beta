@@ -275,7 +275,7 @@
               </button>
             </div>
             <div v-if="verifiedPdaResult" class="px-2.5 py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-[10.5px] font-mono text-emerald-300">
-              SAS PDA VERIFIED ✓ · Score {{ verifiedPdaResult.data.trustScore }}/100 ({{ verifiedPdaResult.data.tier }}) · Fills {{ verifiedPdaResult.data.verifiedFills }} · Auditor {{ shortAddr(verifiedPdaResult.data.auditor) }}
+              SAS PDA VERIFIED ✓ · Agent {{ shortAddr(verifiedPdaResult.data.agentWallet) }} · Score {{ verifiedPdaResult.data.trustScore }}/100 ({{ verifiedPdaResult.data.tier }}) · Fills {{ verifiedPdaResult.data.verifiedFills }} · Auditor {{ shortAddr(verifiedPdaResult.data.auditor) }}
               <a :href="verifiedPdaResult.pdaExplorerUrl" target="_blank" rel="noopener noreferrer" class="underline text-blue-300 ml-1">Solscan ↗</a>
             </div>
             <div v-if="verifyPdaError" class="px-2.5 py-1.5 rounded-lg bg-rose-500/10 border border-rose-500/30 text-[10.5px] font-mono text-rose-300">
@@ -338,14 +338,41 @@
               <td class="py-2.5 px-3 text-blue-300">{{ Number(row.profitFactor || 0).toFixed(2) }}</td>
               <td class="py-2.5 px-3 text-zinc-200">{{ Number(row.winRatePct || 0).toFixed(1) }}%</td>
               <td class="py-2.5 px-3">
-                <span
-                  class="px-1.5 py-0.5 rounded text-[9.5px] font-bold"
-                  :class="row.pda
-                    ? 'bg-emerald-500/20 text-emerald-300'
-                    : 'bg-blue-500/15 text-blue-300'"
-                >
-                  {{ row.pda ? 'SAS PDA ✓' : row.source }}
-                </span>
+                <div class="flex items-center gap-1.5">
+                  <span
+                    class="px-1.5 py-0.5 rounded text-[9.5px] font-bold"
+                    :class="row.pda
+                      ? 'bg-emerald-500/20 text-emerald-300'
+                      : 'bg-blue-500/15 text-blue-300'"
+                  >
+                    {{ row.pda ? 'SAS PDA ✓' : row.source }}
+                  </span>
+                  <a
+                    v-if="row.pda"
+                    :href="`https://solscan.io/account/${row.pda}?cluster=devnet`"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="px-1.5 py-0.5 rounded bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 text-[9.5px] font-bold transition-colors"
+                  >
+                    PDA ↗
+                  </a>
+                  <a
+                    v-if="row.txUrl"
+                    :href="row.txUrl"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="px-1.5 py-0.5 rounded bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 text-[9.5px] font-bold transition-colors"
+                  >
+                    TX ↗
+                  </a>
+                  <button
+                    v-if="row.pda"
+                    @click="decodeRowPda(row)"
+                    class="px-1.5 py-0.5 rounded bg-white/[0.06] hover:bg-white/[0.12] text-zinc-200 text-[9.5px] font-bold transition-colors"
+                  >
+                    Decode
+                  </button>
+                </div>
               </td>
               <td class="py-2.5 px-4 text-right space-x-1.5">
                 <button
@@ -400,17 +427,8 @@ const DEFAULT_SEED_AGENTS = [
     profitFactor: 6.29,
     winRatePct: 57.1,
     source: 'LIVE MAINNET',
-  },
-  {
-    name: 'TargetsFi Builder Desk',
-    wallet: '332xM3WW4ekckVhgLpRExdxoLw9byXgLtN8LNZVV4Uxt',
-    trustScore: 76,
-    tier: 'AA · Verified',
-    equityUsd: 1250.0,
-    realizedPnlUsd: 148.4,
-    profitFactor: 2.15,
-    winRatePct: 60.0,
-    source: 'LIVE MAINNET',
+    pda: 'B6S8tHKg7Zk2WqYCP79YNRkAS7GDRETCJCM49AXcLH9T',
+    txUrl: 'https://solscan.io/tx/3CACAXz118UbCVdcuNNTMiN8NUeDELCixctfgzvL262eHDTNpoXTRh2yPKBrYuym33FERHxuGCtS789aBh1BD8q?cluster=devnet',
   },
 ]
 
@@ -435,7 +453,17 @@ const verifyPdaError = ref('')
 function loadLeaderboard() {
   try {
     const saved = JSON.parse(localStorage.getItem(LEADERBOARD_KEY) || 'null')
-    if (Array.isArray(saved) && saved.length > 0) return saved
+    if (Array.isArray(saved) && saved.length > 0) {
+      const seedByWallet = new Map(DEFAULT_SEED_AGENTS.map((a) => [a.wallet, a]))
+      const filtered = saved
+        .filter((r) => r?.wallet && r.wallet !== '332xM3WW4ekckVhgLpRExdxoLw9byXgLtN8LNZVV4Uxt')
+        .map((r) => {
+          const seed = seedByWallet.get(r.wallet)
+          const txUrl = r.txUrl || (r.devnetTx ? `https://solscan.io/tx/${r.devnetTx}?cluster=devnet` : '') || seed?.txUrl || ''
+          return seed ? { ...seed, ...r, pda: r.pda || seed.pda, txUrl } : { ...r, txUrl }
+        })
+      if (filtered.length > 0) return filtered
+    }
   } catch {}
   return [...DEFAULT_SEED_AGENTS]
 }
@@ -473,7 +501,10 @@ function computeTrustScore({ profitFactor, winRatePct, maxDrawdownPct, accountHe
   }
 }
 
+let auditSeq = 0
+
 async function auditWallet(aliasOverride = '') {
+  const reqId = ++auditSeq
   auditError.value = ''
   attestStatusMsg.value = ''
   attestErrorMsg.value = ''
@@ -481,6 +512,7 @@ async function auditWallet(aliasOverride = '') {
   lastSignedProof.value = null
   verifiedPdaResult.value = null
   verifyPdaError.value = ''
+  verifyPdaInput.value = ''
   onChainPda.value = null
 
   const addr = walletInput.value.trim()
@@ -497,6 +529,7 @@ async function auditWallet(aliasOverride = '') {
       fetchLivePhoenixAccountState(addr),
       fetchOnChainAttestation(addr, { authority: authorityToCheck }).catch(() => null),
     ])
+    if (reqId !== auditSeq) return
 
     const rustMetrics = await rustApi
       .computeJournalMetrics(
@@ -613,7 +646,8 @@ async function anchorOnDevnet() {
       pdaExplorerUrl: res.pdaExplorerUrl,
     }
     attestStatusMsg.value = `Official SAS Attestation PDA ${res.mode === 'sas-refresh' ? 'refreshed' : 'created'} (${shortAddr(res.pda)}) ✓`
-    upsertLeaderboardEntry({ pda: res.pda, devnetTx: res.signature })
+    upsertLeaderboardEntry({ pda: res.pda, devnetTx: res.signature, txUrl: res.explorerUrl })
+    await verifyPdaOnChain()
   } catch (err) {
     attestErrorMsg.value = err?.message || 'Unable to anchor SAS PDA on Solana Devnet (ensure wallet has ~0.005 Devnet SOL for PDA rent).'
   } finally {
@@ -621,18 +655,37 @@ async function anchorOnDevnet() {
   }
 }
 
+let verifyPdaSeq = 0
+
+async function decodeRowPda(row) {
+  if (!row?.pda) return
+  const needsAudit = row.wallet && auditResult.value?.wallet !== row.wallet
+  if (needsAudit) {
+    quickAudit(row.wallet, row.name)
+  }
+  verifyPdaInput.value = row.pda
+  await verifyPdaOnChain()
+  if (typeof window !== 'undefined') {
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+}
+
 async function verifyPdaOnChain() {
+  const reqId = ++verifyPdaSeq
   verifyPdaError.value = ''
   verifiedPdaResult.value = null
   const pdaAddr = verifyPdaInput.value.trim()
   if (!pdaAddr) return
   verifyingPda.value = true
   try {
-    verifiedPdaResult.value = await verifySasAttestationPda(pdaAddr)
+    const res = await verifySasAttestationPda(pdaAddr)
+    if (reqId !== verifyPdaSeq) return
+    verifiedPdaResult.value = res
   } catch (err) {
+    if (reqId !== verifyPdaSeq) return
     verifyPdaError.value = err?.message || 'SAS Attestation PDA not yet created on Solana Devnet.'
   } finally {
-    verifyingPda.value = false
+    if (reqId === verifyPdaSeq) verifyingPda.value = false
   }
 }
 
@@ -710,7 +763,5 @@ function tierBadgeClass(score) {
   return 'bg-rose-500/15 border-rose-500/35 text-rose-300'
 }
 
-onMounted(() => {
-  quickAudit('G1ETRKzCnWB5Moa78Vph6pu5SZynbJQNW3a1y2xLegR', 'Apex Alpha Vault')
-})
+// Search input starts empty; user triggers audit manually or via Leaderboard / quick-fill chips.
 </script>

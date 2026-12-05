@@ -5,26 +5,27 @@ const REQUEST_TIMEOUT_MS = 5000
 let wasmModPromise = null
 let wasmSyncInstance = null
 
-export async function ensureWasmLoaded() {
-  return loadWasm()
+export async function ensureWasmLoaded(moduleOrBytes = undefined) {
+  return loadWasm(moduleOrBytes)
 }
 
 export function getWasmSync() {
   return wasmSyncInstance
 }
 
-async function loadWasm() {
+async function loadWasm(moduleOrBytes = undefined) {
   if (wasmSyncInstance) return wasmSyncInstance
-  if (wasmModPromise) return wasmModPromise
+  if (wasmModPromise && moduleOrBytes === undefined) return wasmModPromise
   wasmModPromise = (async () => {
     try {
       const mod = await import('../wasm/targetsfi_wasm.js')
       if (typeof mod.default === 'function') {
-        await mod.default()
+        await mod.default(moduleOrBytes !== undefined ? { module_or_path: moduleOrBytes } : undefined)
       }
       wasmSyncInstance = mod
       return mod
     } catch {
+      wasmModPromise = null
       return null
     }
   })()

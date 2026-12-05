@@ -197,11 +197,11 @@ pub fn compute_synthetic_pair_plan(
     if market_a.symbol == market_b.symbol {
         return empty_pair_plan("Invalid pair.", 0.0);
     }
-    if !margin_usd.is_finite() || !ols_beta.is_finite() || !max_impact_bps.is_finite() {
+    if !margin_usd.is_finite() || margin_usd <= 0.0 || !ols_beta.is_finite() || !max_impact_bps.is_finite() {
         return empty_pair_plan("Invalid numeric parameters.", 0.0);
     }
 
-    let clean_margin = margin_usd.clamp(25.0, 10_000_000.0);
+    let clean_margin = margin_usd.min(10_000_000.0);
     let max_lev = market_a.max_leverage.min(market_b.max_leverage).min(20);
     let clean_lev = leverage.clamp(1, max_lev.max(1));
     let total_notional = clean_margin * clean_lev as f64;
@@ -254,6 +254,11 @@ pub fn compute_synthetic_pair_plan(
     let exact_notional_b = units_b * entry_px_b;
     let exact_vol = exact_notional_a + exact_notional_b;
 
+    let min_im_usd = (exact_notional_a / market_a.max_leverage.max(1) as f64)
+        + (exact_notional_b / market_b.max_leverage.max(1) as f64);
+    let req_margin_with_buffer = min_im_usd * 1.15;
+    let margin_ok = req_margin_with_buffer <= clean_margin;
+
     let fee_in_bps = if is_fok {
         (market_a.taker_fee_bps + market_b.taker_fee_bps) * 0.5
     } else {
@@ -296,7 +301,8 @@ pub fn compute_synthetic_pair_plan(
     // Each leg captures ~half of total log-spread convergence
     let leg_tp_move = ((exp_rev_bps / 10_000.0) * 0.5).clamp(0.0015, 0.12);
     // Catastrophic on-chain margin stop per leg anchored to regime break (|Z| >= 3.2σ) + directional shock buffer
-    let leg_sl_move = ((stop_div_bps / 10_000.0) * 0.65).clamp(0.012, (0.80 / clean_lev as f64).max(0.02));
+    let eff_lev = (exact_vol / clean_margin).max(clean_lev as f64);
+    let leg_sl_move = ((stop_div_bps / 10_000.0) * 0.65).clamp(0.012, (0.80 / eff_lev).max(0.02));
 
     let tp_px_a = snap_usd_to_tick(entry_px_a * (1.0 + leg_tp_move), market_a.usd_tick_size);
     let tp_px_b = snap_usd_to_tick((entry_px_b * (1.0 - leg_tp_move)).max(market_b.usd_tick_size), market_b.usd_tick_size);
@@ -313,8 +319,13 @@ pub fn compute_synthetic_pair_plan(
     let net_edge_bps = exp_rev_bps - total_cost_bps;
 
     let cost_ok = net_tp_pnl_usd > 0.0 && net_edge_bps > 0.0;
-    let tradeable_signal = signal_ok && cost_ok;
-    let final_gate_reason = if !signal_ok {
+    let tradeable_signal = margin_ok && signal_ok && cost_ok;
+    let final_gate_reason = if !margin_ok {
+        Some(format!(
+            "Min 1-lot pair margin is ${:.2} USDC (allocated ${:.2}) — increase allocation %.",
+            req_margin_with_buffer, clean_margin
+        ))
+    } else if !signal_ok {
         gate_reason
     } else if !cost_ok {
         Some(format!(
@@ -325,7 +336,13 @@ pub fn compute_synthetic_pair_plan(
         None
     };
 
-    let valid = if allow_override { true } else { tradeable_signal };
+    let valid = if !margin_ok {
+        false
+    } else if allow_override {
+        true
+    } else {
+        tradeable_signal
+    };
     let rr_ratio = if spread_stop_loss_usd > 1e-6 && net_tp_pnl_usd > 0.0 {
         net_tp_pnl_usd / spread_stop_loss_usd
     } else {

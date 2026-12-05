@@ -29,7 +29,7 @@ TargetsFi is **100% non-custodial** with zero custom smart contracts and zero cu
 - **HTTP Security Headers (`vercel.json`):** `Strict-Transport-Security`, `Content-Security-Policy`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and `Cross-Origin-Opener-Policy`.
 
 ## 3. Executable Security Proofs
-Run `npm run verify` and `cargo test --workspace` to execute all **33 Node/JS security, concurrency, SAS PDA & property tests** (including 800+ fuzzed adversarial inputs, `tests/api-hardening.test.mjs` proving 1,000-concurrent-user `/api/rpc` singleflight coalescing alongside `src/core/api/sessionGuard.js`, and `tests/agent-attestation.test.mjs` verifying `I-9` Official Solana Attestation Service PDA safety & live Devnet simulation) and **15 Rust quant invariant tests**. See [PHOENIX_ROUTER_PROOFS.md](PHOENIX_ROUTER_PROOFS.md) and [AUDIT_REPORT.md](AUDIT_REPORT.md).
+Run `npm run verify` and `cargo test --workspace` to execute all **34 Node/JS security, concurrency, SAS PDA & property tests** (including 800+ fuzzed adversarial inputs, `tests/api-hardening.test.mjs` proving 1,000-concurrent-user `/api/rpc` singleflight coalescing alongside `src/core/api/sessionGuard.js`, and `tests/agent-attestation.test.mjs` verifying `I-9` Official Solana Attestation Service PDA safety & live Devnet simulation) and **15 Rust quant invariant tests**. See [PHOENIX_ROUTER_PROOFS.md](PHOENIX_ROUTER_PROOFS.md) and [AUDIT_REPORT.md](AUDIT_REPORT.md).
 
 ## Reporting a Vulnerability
 Please open a private GitHub Security Advisory or contact the TargetsFi maintainers before public disclosure.

@@ -153,7 +153,7 @@
                 @click="selectRange(tf)"
                 class="px-2 py-1 rounded-md text-[11px] font-mono font-semibold transition-colors border"
                 :class="selectedRange === tf
-                  ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
+                  ? 'bg-sky-500/15 border-sky-400/40 text-sky-300'
                   : 'bg-transparent border-transparent text-zinc-400 hover:text-white hover:bg-white/[0.04]'"
               >
                 {{ tf }}
@@ -1058,7 +1058,7 @@ function renderChart() {
   })
   const values = pts.map((p) => p.value)
   const positive = (values[values.length - 1] ?? 0) >= 0
-  const lineCol = chartMode.value === 'value' ? '#f59e0b' : (positive ? '#10b981' : '#f43f5e')
+  const lineCol = chartMode.value === 'value' ? '#38bdf8' : (positive ? '#10b981' : '#f43f5e')
 
   chartInstance = new Chart(ctx, {
     type: isDaily ? 'bar' : 'line',

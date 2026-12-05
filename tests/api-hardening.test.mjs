@@ -9,6 +9,8 @@ import {
 } from '../api/_lib/security.js';
 import rpcHandler, { resetRpcCache } from '../api/rpc.js';
 import { buildBatchBurnInsert, buildBatchFillInsert } from '../api/helius-webhook.js';
+import phoenixSnapHandler, { serializeWithBigInt } from '../api/phoenix-snapshot.js';
+import { getExchangeSnap } from '../src/core/phoenix/PhoenixNativeService.js';
 
 function createMockRes() {
   const headers = new Map();
@@ -287,4 +289,57 @@ test('buildBatchBurnInsert and buildBatchFillInsert build single multi-row param
     )
   );
   assert.equal(fillBatch.params.length, 16);
+});
+
+test('phoenix-snapshot handler enforces method/origin/session guard and serializeWithBigInt preserves BigInt', async () => {
+  const encoded = serializeWithBigInt({
+    slot: 1234567890123456789n,
+    markets: [{ symbol: 'SOL', maxSizeBaseLots: 9999999999999n, tickSize: 100 }],
+  });
+  assert.ok(encoded.includes('"__bi:1234567890123456789"'));
+  assert.ok(encoded.includes('"__bi:9999999999999"'));
+
+  const resMethod = createMockRes();
+  await phoenixSnapHandler({ method: 'POST', headers: {} }, resMethod);
+  assert.equal(resMethod.statusCode, 405);
+
+  await withProdEnv(async () => {
+    resetRateLimits();
+    const resNoOrigin = createMockRes();
+    await phoenixSnapHandler({ method: 'GET', headers: { host: 'targetsfi.app' } }, resNoOrigin);
+    assert.equal(resNoOrigin.statusCode, 403);
+    resetRateLimits();
+  });
+});
+
+test('getExchangeSnap singleflights concurrent callers and caches snapshot', async () => {
+  let calls = 0;
+  const mockSnap = {
+    slot: 42n,
+    markets: [{ symbol: 'SOL', tickSize: 100 }],
+  };
+  const mockClient = {
+    api: {
+      exchange: () => ({
+        getSnapshot: async () => {
+          calls += 1;
+          await new Promise((r) => setTimeout(r, 20));
+          return mockSnap;
+        },
+      }),
+    },
+  };
+
+  const [a, b, c] = await Promise.all([
+    getExchangeSnap(mockClient, true),
+    getExchangeSnap(mockClient, false),
+    getExchangeSnap(mockClient, false),
+  ]);
+  const d = await getExchangeSnap(mockClient, false);
+
+  assert.equal(calls, 1, 'Expected concurrent and sequential snapshot calls to coalesce into 1 fetch');
+  assert.equal(a.slot, 42n);
+  assert.equal(b, a);
+  assert.equal(c, a);
+  assert.equal(d, a);
 });

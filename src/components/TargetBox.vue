@@ -225,6 +225,171 @@
                 </div>
               </div>
             </div>
+
+            <!-- Tabbed Account Panel (On-Chain Positions | TP/SL Orders | Executions) -->
+            <div class="rounded-2xl bg-[#10131A] border border-white/[0.08] overflow-hidden">
+              <div class="flex flex-wrap items-center justify-between gap-3 px-5 border-b border-white/[0.07]">
+                <div class="flex items-center gap-6 text-xs font-semibold overflow-x-auto">
+                  <button
+                    @click="bottomTab = 'positions'"
+                    class="py-3.5 border-b-2 transition-colors whitespace-nowrap"
+                    :class="bottomTab === 'positions' ? 'border-white text-white' : 'border-transparent text-zinc-500 hover:text-zinc-300'"
+                  >
+                    On-Chain Positions ({{ accountState?.openPositions?.length || 0 }})
+                  </button>
+                  <button
+                    @click="bottomTab = 'orders'"
+                    class="py-3.5 border-b-2 transition-colors whitespace-nowrap"
+                    :class="bottomTab === 'orders' ? 'border-white text-white' : 'border-transparent text-zinc-500 hover:text-zinc-300'"
+                  >
+                    TP/SL Orders ({{ accountState?.openOrders?.length || 0 }})
+                  </button>
+                  <button
+                    @click="bottomTab = 'executions'"
+                    class="py-3.5 border-b-2 transition-colors whitespace-nowrap"
+                    :class="bottomTab === 'executions' ? 'border-white text-white' : 'border-transparent text-zinc-500 hover:text-zinc-300'"
+                  >
+                    Executions ({{ executions.length }})
+                  </button>
+                </div>
+
+                <button
+                  v-if="bottomTab === 'positions' && accountState?.openPositions?.length"
+                  @click="closeAllPositionsAtomically"
+                  :disabled="busy || closingAll"
+                  class="px-3 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/40 text-rose-200 text-[11px] font-bold transition-colors disabled:opacity-50"
+                >
+                  {{ closingAll ? 'Closing All...' : 'Close All Atomically' }}
+                </button>
+              </div>
+
+              <div class="p-5">
+                <!-- Tab 1: On-Chain Positions -->
+                <div v-if="bottomTab === 'positions'">
+                  <div v-if="!accountState?.openPositions?.length" class="py-6 text-center text-xs text-zinc-500">
+                    {{ protocolStore.walletAddress ? 'No open positions in Phoenix.' : 'Connect your wallet in the top header to view your Phoenix positions.' }}
+                  </div>
+                  <div v-else class="space-y-2.5">
+                    <div class="grid grid-cols-3 gap-2 p-2.5 rounded-xl bg-[#090B0F] border border-white/[0.05] text-[11px] font-mono tabular-nums">
+                      <div>
+                        <span class="text-zinc-500 block font-sans text-[10px]">Total uPnL</span>
+                        <span :class="(accountState?.unrealizedPnlUsd ?? 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'" class="font-bold">
+                          {{ (accountState?.unrealizedPnlUsd ?? 0) >= 0 ? '+' : '' }}${{ (accountState?.unrealizedPnlUsd ?? 0).toFixed(2) }}
+                        </span>
+                      </div>
+                      <div>
+                        <span class="text-zinc-500 block font-sans text-[10px]">Funding Accrued</span>
+                        <span :class="(accountState?.accumulatedFundingUsd ?? 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'" class="font-bold">
+                          {{ (accountState?.accumulatedFundingUsd ?? 0) >= 0 ? '+' : '' }}${{ (accountState?.accumulatedFundingUsd ?? 0).toFixed(2) }}
+                        </span>
+                      </div>
+                      <div>
+                        <span class="text-zinc-500 block font-sans text-[10px]">Net PnL (uPnL + Funding)</span>
+                        <span :class="((accountState?.unrealizedPnlUsd ?? 0) + (accountState?.accumulatedFundingUsd ?? 0)) >= 0 ? 'text-emerald-400' : 'text-rose-400'" class="font-bold">
+                          {{ ((accountState?.unrealizedPnlUsd ?? 0) + (accountState?.accumulatedFundingUsd ?? 0)) >= 0 ? '+' : '' }}${{ ((accountState?.unrealizedPnlUsd ?? 0) + (accountState?.accumulatedFundingUsd ?? 0)).toFixed(2) }}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div
+                      v-for="(pos, idx) in accountState.openPositions"
+                      :key="idx"
+                      class="p-3 rounded-xl bg-[#090B0F] border border-white/[0.06] flex flex-wrap items-center justify-between gap-3 text-xs font-mono tabular-nums"
+                    >
+                      <div class="flex flex-wrap items-center gap-3">
+                        <span class="px-2 py-0.5 rounded font-bold" :class="pos.side === 'LONG' ? 'bg-emerald-500/15 text-emerald-300' : 'bg-rose-500/15 text-rose-300'">
+                          {{ pos.side }} {{ pos.symbol }}
+                        </span>
+                        <span class="text-zinc-300">Size {{ pos.size.toFixed(3) }}</span>
+                        <span class="text-zinc-400">Entry ${{ formatPrice(pos.entryPrice) }}</span>
+                        <span class="text-zinc-400">Mark ${{ formatPrice(pos.markPrice) }}</span>
+                      </div>
+                      <div class="flex items-center gap-3 text-[11px]">
+                        <span :class="pos.unrealizedPnl >= 0 ? 'text-emerald-400' : 'text-rose-400'">
+                          uPnL {{ pos.unrealizedPnl >= 0 ? '+' : '' }}${{ pos.unrealizedPnl.toFixed(2) }}
+                        </span>
+                        <span :class="(pos.fundingUsd ?? 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'">
+                          Fund {{ (pos.fundingUsd ?? 0) >= 0 ? '+' : '' }}${{ (pos.fundingUsd ?? 0).toFixed(2) }}
+                        </span>
+                        <span
+                          :class="(pos.netPnlUsd ?? (pos.unrealizedPnl + (pos.fundingUsd ?? 0))) >= 0 ? 'text-emerald-300' : 'text-rose-300'"
+                          class="font-bold"
+                        >
+                          Net {{ (pos.netPnlUsd ?? (pos.unrealizedPnl + (pos.fundingUsd ?? 0))) >= 0 ? '+' : '' }}${{ (pos.netPnlUsd ?? (pos.unrealizedPnl + (pos.fundingUsd ?? 0))).toFixed(2) }}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Tab 2: Open Orders -->
+                <div v-else-if="bottomTab === 'orders'">
+                  <div v-if="!accountState?.openOrders?.length" class="py-6 text-center text-xs text-zinc-500">
+                    No open orders in Phoenix.
+                  </div>
+                  <div v-else class="space-y-2">
+                    <div
+                      v-for="(ord, idx) in accountState.openOrders"
+                      :key="idx"
+                      class="p-3 rounded-xl bg-[#090B0F] border border-white/[0.06] flex items-center justify-between gap-3 text-xs font-mono tabular-nums"
+                    >
+                      <div class="flex items-center gap-3">
+                        <span class="font-bold text-white">{{ ord.symbol }}</span>
+                        <span :class="ord.side === 'BID' ? 'text-emerald-400' : 'text-rose-400'">{{ ord.side }}</span>
+                        <span>${{ formatPrice(ord.price) }} · {{ ord.size }}</span>
+                      </div>
+                      <button
+                        @click="cancelOrdersForSymbol(ord.symbol)"
+                        :disabled="busy"
+                        class="px-2.5 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 font-sans font-semibold"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Tab 3: Session Executions -->
+                <div v-else>
+                  <div v-if="executions.length === 0" class="py-6 text-center text-xs text-zinc-500">
+                    No executions in this session yet.
+                  </div>
+                  <div v-else class="space-y-2">
+                    <div
+                      v-for="ex in executions"
+                      :key="ex.id"
+                      class="p-3 rounded-xl bg-[#090B0F] border border-white/[0.06] flex flex-wrap items-center justify-between gap-2 text-xs"
+                    >
+                      <div>
+                        <span class="font-bold text-white">Day {{ ex.day }} · {{ ex.longSym }}/{{ ex.shortSym }}</span>
+                        <span class="text-zinc-400 ml-2 font-mono text-[11px]">{{ ex.ixCount }} ixs · {{ ex.wireBytes }}B/1232B</span>
+                        <span
+                          v-if="!ex.closed && Math.abs(zScore) <= 0.35 && ex.longSym === longSymbol && ex.shortSym === shortSymbol"
+                          class="ml-2 px-2 py-0.5 rounded bg-emerald-400/20 text-emerald-300 font-bold text-[10px]"
+                        >
+                          CONVERGENCE READY (Z={{ zScore.toFixed(2) }}σ)
+                        </span>
+                      </div>
+                      <div class="flex items-center gap-2">
+                        <button
+                          v-if="!ex.closed"
+                          @click="closeAtomicPair(ex)"
+                          :disabled="busy"
+                          class="px-2.5 py-1 rounded-lg font-semibold transition-colors"
+                          :class="Math.abs(zScore) <= 0.35 && ex.longSym === longSymbol && ex.shortSym === shortSymbol
+                            ? 'bg-emerald-400 text-[#090B0F] hover:bg-emerald-300'
+                            : 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300'"
+                        >
+                          Close Atomic Pair
+                        </button>
+                        <span v-else class="text-emerald-400 font-bold">Closed · Day {{ ex.day }}</span>
+                        <a v-if="ex.solscanUrl" :href="ex.solscanUrl" target="_blank" rel="noopener noreferrer" class="underline text-zinc-300">Solscan ↗</a>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
           </div>
 
           <!-- Right Column: Sticky Execution Panel -->
@@ -302,6 +467,11 @@
               <button @click="executionStyle = 'maker'" class="py-2 px-3 rounded-xl border text-xs font-semibold" :class="executionStyle === 'maker' ? 'bg-white/[0.1] border-white/30 text-white' : 'bg-[#090B0F] border-white/[0.08] text-zinc-400'">Post-Only</button>
             </div>
 
+            <div v-if="p.requiredMarginUsd > 0" class="flex items-center justify-between text-[10.5px] font-mono text-zinc-400 px-1">
+              <span>Min 1-Lot IM: <strong class="text-zinc-200">${{ p.requiredMarginUsd.toFixed(2) }}</strong></span>
+              <span>Eff. Lev: <strong class="text-zinc-200">{{ p.effectiveLeverage.toFixed(1) }}x</strong></span>
+            </div>
+
             <div class="p-3 rounded-xl border text-[11px] font-mono tabular-nums space-y-1.5" :class="p.edgeGate.passed ? 'bg-emerald-500/5 border-emerald-500/25' : 'bg-rose-500/10 border-rose-500/30'">
               <div class="flex items-center justify-between font-sans">
                 <span class="font-bold" :class="p.edgeGate.passed ? 'text-emerald-300' : 'text-rose-300'">Net-of-Cost Edge Gate</span>
@@ -340,7 +510,7 @@
                 <span>{{ p.signalGateReason || 'No active statistical signal (|Z| < 1.5σ).' }}</span>
                 <button
                   v-if="String(p.signalGateReason || '').startsWith('Min 1-lot')"
-                  @click="setCapitalPct(1.0); leverage = Math.min(10, Math.max(...pairLeverageOptions))"
+                  @click="setCapitalPct(1.0); leverage = Math.max(...pairLeverageOptions.filter((x) => x <= 10), pairLeverageOptions[0])"
                   class="shrink-0 px-2 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-[#090B0F] text-[10px] font-bold"
                 >
                   Use 100% · 10x
@@ -391,162 +561,6 @@
         </div>
       </div>
 
-      <!-- Bottom Tabbed Panel (Aevo Style: On-Chain Positions | Orders | Executions | 20-Day Plan) -->
-      <div class="rounded-2xl bg-[#10131A] border border-white/[0.08] overflow-hidden">
-        <div class="flex flex-wrap items-center justify-between gap-3 px-5 border-b border-white/[0.07]">
-          <div class="flex items-center gap-6 text-xs font-semibold overflow-x-auto">
-            <button
-              @click="bottomTab = 'positions'"
-              class="py-3.5 border-b-2 transition-colors whitespace-nowrap"
-              :class="bottomTab === 'positions' ? 'border-white text-white' : 'border-transparent text-zinc-500 hover:text-zinc-300'"
-            >
-              On-Chain Positions ({{ accountState?.openPositions?.length || 0 }})
-            </button>
-            <button
-              @click="bottomTab = 'orders'"
-              class="py-3.5 border-b-2 transition-colors whitespace-nowrap"
-              :class="bottomTab === 'orders' ? 'border-white text-white' : 'border-transparent text-zinc-500 hover:text-zinc-300'"
-            >
-              TP/SL Orders ({{ accountState?.openOrders?.length || 0 }})
-            </button>
-            <button
-              @click="bottomTab = 'executions'"
-              class="py-3.5 border-b-2 transition-colors whitespace-nowrap"
-              :class="bottomTab === 'executions' ? 'border-white text-white' : 'border-transparent text-zinc-500 hover:text-zinc-300'"
-            >
-              Executions ({{ executions.length }})
-            </button>
-            <button
-              @click="bottomTab = 'plan20'"
-              class="py-3.5 border-b-2 transition-colors whitespace-nowrap"
-              :class="bottomTab === 'plan20' ? 'border-white text-white' : 'border-transparent text-zinc-500 hover:text-zinc-300'"
-            >
-              20-Day Plan (D{{ currentDay }}/20)
-            </button>
-          </div>
-        </div>
-
-        <div class="p-5">
-          <!-- Tab 1: On-Chain Positions -->
-          <div v-if="bottomTab === 'positions'">
-            <div v-if="!accountState?.openPositions?.length" class="py-6 text-center text-xs text-zinc-500">
-              {{ protocolStore.walletAddress ? 'No open positions in Phoenix.' : 'Connect your wallet in the top header to view your Phoenix positions.' }}
-            </div>
-            <div v-else class="space-y-2">
-              <div
-                v-for="(pos, idx) in accountState.openPositions"
-                :key="idx"
-                class="p-3 rounded-xl bg-[#090B0F] border border-white/[0.06] flex flex-wrap items-center justify-between gap-3 text-xs font-mono tabular-nums"
-              >
-                <div class="flex items-center gap-3">
-                  <span class="px-2 py-0.5 rounded font-bold" :class="pos.side === 'LONG' ? 'bg-emerald-500/15 text-emerald-300' : 'bg-rose-500/15 text-rose-300'">
-                    {{ pos.side }} {{ pos.symbol }}
-                  </span>
-                  <span class="text-zinc-300">Size {{ pos.size.toFixed(3) }}</span>
-                  <span class="text-zinc-400">Entry ${{ formatPrice(pos.entryPrice) }}</span>
-                  <span class="text-zinc-400">Mark ${{ formatPrice(pos.markPrice) }}</span>
-                </div>
-                <span :class="pos.unrealizedPnl >= 0 ? 'text-emerald-400' : 'text-rose-400'" class="font-bold">
-                  {{ pos.unrealizedPnl >= 0 ? '+' : '' }}${{ pos.unrealizedPnl.toFixed(2) }}
-                </span>
-              </div>
-            </div>
-          </div>
-
-          <!-- Tab 2: Open Orders -->
-          <div v-else-if="bottomTab === 'orders'">
-            <div v-if="!accountState?.openOrders?.length" class="py-6 text-center text-xs text-zinc-500">
-              No open orders in Phoenix.
-            </div>
-            <div v-else class="space-y-2">
-              <div
-                v-for="(ord, idx) in accountState.openOrders"
-                :key="idx"
-                class="p-3 rounded-xl bg-[#090B0F] border border-white/[0.06] flex items-center justify-between gap-3 text-xs font-mono tabular-nums"
-              >
-                <div class="flex items-center gap-3">
-                  <span class="font-bold text-white">{{ ord.symbol }}</span>
-                  <span :class="ord.side === 'BID' ? 'text-emerald-400' : 'text-rose-400'">{{ ord.side }}</span>
-                  <span>${{ formatPrice(ord.price) }} · {{ ord.size }}</span>
-                </div>
-                <button
-                  @click="cancelOrdersForSymbol(ord.symbol)"
-                  :disabled="busy"
-                  class="px-2.5 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 font-sans font-semibold"
-                >
-                  Cancel
-                </button>
-              </div>
-            </div>
-          </div>
-
-          <!-- Tab 3: Session Executions -->
-          <div v-else-if="bottomTab === 'executions'">
-            <div v-if="executions.length === 0" class="py-6 text-center text-xs text-zinc-500">
-              No executions in this session yet.
-            </div>
-            <div v-else class="space-y-2">
-              <div
-                v-for="ex in executions"
-                :key="ex.id"
-                class="p-3 rounded-xl bg-[#090B0F] border border-white/[0.06] flex flex-wrap items-center justify-between gap-2 text-xs"
-              >
-                <div>
-                  <span class="font-bold text-white">Day {{ ex.day }} · {{ ex.longSym }}/{{ ex.shortSym }}</span>
-                  <span class="text-zinc-400 ml-2 font-mono text-[11px]">{{ ex.ixCount }} ixs · {{ ex.wireBytes }}B/1232B</span>
-                  <span
-                    v-if="!ex.closed && Math.abs(zScore) <= 0.35 && ex.longSym === longSymbol && ex.shortSym === shortSymbol"
-                    class="ml-2 px-2 py-0.5 rounded bg-emerald-400/20 text-emerald-300 font-bold text-[10px]"
-                  >
-                    CONVERGENCE READY (Z={{ zScore.toFixed(2) }}σ)
-                  </span>
-                </div>
-                <div class="flex items-center gap-2">
-                  <button
-                    v-if="!ex.closed"
-                    @click="closeAtomicPair(ex)"
-                    :disabled="busy"
-                    class="px-2.5 py-1 rounded-lg font-semibold transition-colors"
-                    :class="Math.abs(zScore) <= 0.35 && ex.longSym === longSymbol && ex.shortSym === shortSymbol
-                      ? 'bg-emerald-400 text-[#090B0F] hover:bg-emerald-300'
-                      : 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300'"
-                  >
-                    Close Atomic Pair
-                  </button>
-                  <span v-else class="text-emerald-400 font-bold">Closed · Day {{ ex.day }}</span>
-                  <a v-if="ex.solscanUrl" :href="ex.solscanUrl" target="_blank" rel="noopener noreferrer" class="underline text-zinc-300">Solscan ↗</a>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <!-- Tab 4: 20-Day Compounding Plan -->
-          <div v-else class="space-y-3">
-            <div class="flex items-center justify-between text-xs">
-              <span class="text-zinc-400">
-                Session {{ currentDay }}/20 · Day 20 Target: <strong class="text-emerald-400">${{ compounding.finalEquityUsd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) }}</strong>
-              </span>
-              <button v-if="completedDays.length > 0" @click="resetCompoundingProgress" class="text-zinc-500 hover:text-zinc-300 underline">Reset</button>
-            </div>
-            <div class="grid grid-cols-5 sm:grid-cols-10 gap-1.5">
-              <button
-                v-for="row in compounding.rows"
-                :key="row.day"
-                @click="selectSessionDay(row.day)"
-                class="py-1.5 rounded-lg border text-center text-[11px] font-mono font-semibold tabular-nums"
-                :class="completedDays.includes(row.day)
-                  ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
-                  : currentDay === row.day
-                    ? 'bg-indigo-500/25 border-indigo-400 text-white'
-                    : 'bg-[#090B0F] border-white/[0.05] text-zinc-500 hover:text-zinc-300'"
-              >
-                D{{ row.day }}
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-
     </div>
   </section>
 </template>
@@ -571,6 +585,7 @@ import {
   PHOENIX_REFERRAL_CODE,
   PHOENIX_REFERRAL_URL,
   activatePhoenixReferral,
+  buildAtomicCloseAllTx,
   buildAtomicPairMainnetTx,
   buildCancelAllOrdersTx,
   buildDeltaRebalanceTx,
@@ -625,6 +640,7 @@ const linkedTraderPda = ref('')
 const onchainMarginReady = ref(false)
 const referralBusy = ref(false)
 const busy = ref(false)
+const closingAll = ref(false)
 const copiedShare = ref(false)
 const statusMessage = ref(null)
 const executions = ref([])
@@ -853,6 +869,8 @@ const p = computed(() => ({
   vwapImpactBps: plan.value?.vwapImpactBps ?? 0,
   requiredSpreadReversionPct: plan.value?.requiredSpreadReversionPct ?? 0,
   netCarryAprOnMarginPct: plan.value?.netCarryAprOnMarginPct ?? 0,
+  requiredMarginUsd: plan.value?.requiredMarginUsd ?? 0,
+  effectiveLeverage: plan.value?.effectiveLeverage ?? leverage.value,
   exactTotalVolumeUsd: plan.value?.exactTotalVolumeUsd ?? 0,
   legA: plan.value?.legA ?? { symbol: longSymbol.value, units: 0, decimals: 2, notionalUsd: 0, entryPx: 0, tpPx: 0, slPx: 0 },
   legB: plan.value?.legB ?? { symbol: shortSymbol.value, units: 0, decimals: 2, notionalUsd: 0, entryPx: 0, tpPx: 0, slPx: 0 },
@@ -1082,6 +1100,39 @@ async function sendProtectedDeltaTx(built) {
   )
 }
 
+async function closeAllPositionsAtomically() {
+  if (!(await protocolStore.ensureWalletSigner())) {
+    protocolStore.openWalletModal()
+    return
+  }
+  const positions = accountState.value?.openPositions || []
+  if (positions.length === 0) return
+  closingAll.value = true
+  statusMessage.value = null
+  try {
+    const built = await buildAtomicCloseAllTx({
+      account: protocolStore.walletAddress,
+      openPositions: positions,
+      connection: mainnetConn,
+    })
+    if (built.simulation && !built.simulation.ok) {
+      throw new Error(`Close All simulation failed: ${JSON.stringify(built.simulation.err, (_, v) => (typeof v === 'bigint' ? v.toString() : v))}`)
+    }
+    const sig = await sendProtectedDeltaTx(built)
+    await refreshAccountState()
+    await protocolStore.refreshPhoenixFunds().catch(() => {})
+    statusMessage.value = {
+      kind: 'ok',
+      text: `Closed ${built.closedCount} position(s) atomically.`,
+      url: `https://solscan.io/tx/${sig}`,
+    }
+  } catch (err) {
+    statusMessage.value = { kind: 'error', text: err?.message || 'Error closing all positions.', url: '' }
+  } finally {
+    closingAll.value = false
+  }
+}
+
 async function cancelOrdersForSymbol(symbol) {
   if (!(await protocolStore.ensureWalletSigner())) {
     protocolStore.openWalletModal()
@@ -1148,12 +1199,17 @@ async function executeAtomicPair() {
     protocolStore.openFundsModal('deposit')
     return
   }
-  if (effectiveEquityUsd.value < 1) {
-    statusMessage.value = { kind: 'error', text: 'Minimum balance is $1.00 USDC.', url: '' }
+  const spendableUsd = accountState.value?.initialized ? freeCollateralUsd.value : effectiveEquityUsd.value
+  if (spendableUsd < 0.50) {
+    statusMessage.value = { kind: 'error', text: 'Minimum free collateral is $0.50 USDC.', url: '' }
     return
   }
 
   const snapPlan = plan.value
+  if (String(snapPlan?.signalGateReason || '').startsWith('Min 1-lot')) {
+    statusMessage.value = { kind: 'error', text: snapPlan.signalGateReason, url: '' }
+    return
+  }
   if (!snapPlan?.edgeGate?.passed && !proOverride.value) {
     statusMessage.value = { kind: 'error', text: snapPlan?.edgeGate?.reason || 'Fail-closed: Net edge ≤ 0 bps.', url: '' }
     return
@@ -1178,7 +1234,7 @@ async function executeAtomicPair() {
       action: 'open',
       connection: mainnetConn,
     })
-    const sim = await simulateMainnetTransaction(built.transaction, mainnetConn)
+    const sim = built.simulation?.err !== undefined ? built.simulation : await simulateMainnetTransaction(built.transaction, mainnetConn)
     if (!sim.ok) {
       throw new Error(`Simulation failed: ${JSON.stringify(sim.err, (_, v) => (typeof v === 'bigint' ? v.toString() : v))}`)
     }
@@ -1255,8 +1311,9 @@ async function simulateAtomicPairRpc() {
     protocolStore.openWalletModal()
     return
   }
-  if (effectiveEquityUsd.value < 1) {
-    statusMessage.value = { kind: 'error', text: 'Minimum balance is $1.00 USDC.', url: '' }
+  const spendableUsd = accountState.value?.initialized ? freeCollateralUsd.value : effectiveEquityUsd.value
+  if (spendableUsd < 0.50) {
+    statusMessage.value = { kind: 'error', text: 'Minimum free collateral is $0.50 USDC.', url: '' }
     return
   }
   busy.value = true
@@ -1332,7 +1389,10 @@ onMounted(async () => {
 
   if (!urlParams && !userSelectedPair) {
     const bestPreset = CURATED_PAIR_PRESETS.find((pr) => pr.id === scan.bestPresetId) || CURATED_PAIR_PRESETS[0]
-    await selectPreset(bestPreset, null, false)
+    const targetInv = Boolean(scan.summaries?.[bestPreset.id]?.suggestInvert)
+    if (bestPreset.id !== activePresetId.value || targetInv !== isInverted.value) {
+      await selectPreset(bestPreset, targetInv, false)
+    }
   }
   if (isUnmounted) return
 

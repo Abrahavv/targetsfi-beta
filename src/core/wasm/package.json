@@ -5,9 +5,11 @@
   "license": "Apache-2.0",
   "files": [
     "targetsfi_wasm_bg.wasm",
-    "targetsfi_wasm.js"
+    "targetsfi_wasm.js",
+    "targetsfi_wasm.d.ts"
   ],
   "main": "targetsfi_wasm.js",
+  "types": "targetsfi_wasm.d.ts",
   "sideEffects": [
     "./snippets/*"
   ]

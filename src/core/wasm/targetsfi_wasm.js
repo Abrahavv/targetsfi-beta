@@ -1,3 +1,5 @@
+/* @ts-self-types="./targetsfi_wasm.d.ts" */
+
 /**
  * @param {any} candles_js
  * @param {string} tf_key

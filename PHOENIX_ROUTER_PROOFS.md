@@ -9,7 +9,7 @@ Formal specification of safety invariants, mathematical properties, and countere
 - **Phoenix Perps Program ID:** `EtrnLzgbS7nMMy5fbD42kXiUzGg8XQzJ972Xtk1cjWih`
 - **Phoenix Ember Wrapper Program ID:** `EMBERpYNE6ehWmXymZZS2skiFmCa9V5dp14e1iduM5qy`
 - **Executable Proof Suites:**
-  - JS / Solana V0 / Concurrency / SAS PDA Fuzzing (`33/33` passing): `npm test` ([tests/agent-attestation.test.mjs](tests/agent-attestation.test.mjs), [tests/api-hardening.test.mjs](tests/api-hardening.test.mjs), [tests/router-properties.test.mjs](tests/router-properties.test.mjs), [tests/summit-invariants.test.mjs](tests/summit-invariants.test.mjs), [tests/targetsfi.test.mjs](tests/targetsfi.test.mjs))
+  - JS / Solana V0 / Concurrency / SAS PDA Fuzzing (`34/34` passing): `npm test` ([tests/agent-attestation.test.mjs](tests/agent-attestation.test.mjs), [tests/api-hardening.test.mjs](tests/api-hardening.test.mjs), [tests/router-properties.test.mjs](tests/router-properties.test.mjs), [tests/summit-invariants.test.mjs](tests/summit-invariants.test.mjs), [tests/targetsfi.test.mjs](tests/targetsfi.test.mjs))
   - Rust Quant & WASM Engine (`15/15` passing): `cargo test --workspace` ([crates/targetsfi-quant](crates/targetsfi-quant))
 
 ---

@@ -246,6 +246,23 @@ mod tests {
         assert!(passed.tradeable_signal);
         assert!(passed.net_tp_pnl_usd > 0.0);
         assert!(passed.rr_ratio > 1.0);
+
+        // 3) $1.00 USDC micro-margin passes with >= 1 lot per leg and exact IM <= $1.00
+        let micro_ok = compute_synthetic_pair_plan(
+            &sol, &eth, &asks_sol, &bids_eth, 1.0, 1.0, 3, WeightingMode::Beta,
+            ExecutionStyle::Fok, Some(&active_st), 45.0, false,
+        );
+        assert!(micro_ok.valid);
+        assert!(micro_ok.leg_a.as_ref().unwrap().base_lots >= 1);
+        assert!(micro_ok.leg_b.as_ref().unwrap().base_lots >= 1);
+
+        // 4) Sub-IM allocation ($0.05 USDC) fails closed even with allow_override = true
+        let micro_blocked = compute_synthetic_pair_plan(
+            &sol, &eth, &asks_sol, &bids_eth, 1.0, 0.10, 3, WeightingMode::Beta,
+            ExecutionStyle::Fok, Some(&active_st), 45.0, true,
+        );
+        assert!(!micro_blocked.valid);
+        assert!(micro_blocked.error.unwrap_or_default().starts_with("Min 1-lot"));
     }
 
     #[test]

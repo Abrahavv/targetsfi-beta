@@ -40,6 +40,10 @@
             "destination": "/api/session"
         },
         {
+            "source": "/api/phoenix-snapshot",
+            "destination": "/api/phoenix-snapshot"
+        },
+        {
             "source": "/api/tokens/:path*",
             "destination": "/api/tokens?path=:path*"
         },

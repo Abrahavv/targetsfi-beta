@@ -59,8 +59,51 @@ export const ASSOCIATED_TOKEN_PROGRAM_ID = new PublicKey('ATokenGPvbdGVxr1b2hvZb
 export const SPL_MEMO_PROGRAM_ID = new PublicKey('MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr')
 export const PHOENIX_TIMEFRAMES = ['1m', '5m', '15m', '30m', '1h', '4h', '1d', '1w']
 
+const SNAP_TTL_MS = 300_000
+const SNAP_STORAGE_KEY = 'tfx_phx_exchange_snap_v1'
+const STATS_TTL_MS = 15_000
+
 let sharedReadClient = null
 let cachedSnap = null
+let cachedSnapAt = 0
+let inFlightSnap = null
+let cachedStats = null
+let cachedStatsAt = 0
+let inFlightStats = null
+
+function reviveBigInt(_key, val) {
+  if (typeof val === 'string' && /^__bi:-?\d+$/.test(val)) {
+    return BigInt(val.slice(5))
+  }
+  return val
+}
+
+function encodeBigInt(_key, val) {
+  return typeof val === 'bigint' ? `__bi:${val.toString()}` : val
+}
+
+function readLocalSnap(allowStale = false) {
+  if (typeof localStorage === 'undefined') return null
+  try {
+    const raw = localStorage.getItem(SNAP_STORAGE_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw, reviveBigInt)
+    if (!parsed?.snap?.markets?.length) return null
+    const fresh = Number.isFinite(parsed.ts) && Date.now() - parsed.ts < SNAP_TTL_MS
+    return fresh || allowStale ? parsed : null
+  } catch {
+    return null
+  }
+}
+
+function writeLocalSnap(snap) {
+  if (typeof localStorage === 'undefined' || !snap?.markets?.length) return
+  try {
+    localStorage.setItem(SNAP_STORAGE_KEY, JSON.stringify({ ts: Date.now(), snap }, encodeBigInt))
+  } catch {
+    // Ignore storage quota errors.
+  }
+}
 
 function getNativeClient() {
   if (!sharedReadClient) {
@@ -69,10 +112,85 @@ function getNativeClient() {
   return sharedReadClient
 }
 
-async function getExchangeSnap(client = getNativeClient()) {
-  if (cachedSnap) return cachedSnap
-  cachedSnap = await client.api.exchange().getSnapshot()
-  return cachedSnap
+export async function getExchangeSnap(client = getNativeClient(), forceRefresh = false) {
+  const now = Date.now()
+  if (!forceRefresh && cachedSnap && now - cachedSnapAt < SNAP_TTL_MS) {
+    return cachedSnap
+  }
+  if (!forceRefresh) {
+    const localFresh = readLocalSnap(false)
+    if (localFresh) {
+      cachedSnap = localFresh.snap
+      cachedSnapAt = localFresh.ts
+      return cachedSnap
+    }
+    if (inFlightSnap) return inFlightSnap
+  }
+
+  inFlightSnap = (async () => {
+    let lastErr = null
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const snap = await client.api.exchange().getSnapshot()
+        if (snap?.markets?.length) {
+          cachedSnap = snap
+          cachedSnapAt = Date.now()
+          writeLocalSnap(snap)
+          return snap
+        }
+      } catch (err) {
+        lastErr = err
+        if (attempt === 0) await new Promise((r) => setTimeout(r, 500))
+      }
+    }
+
+    if (typeof window !== 'undefined') {
+      try {
+        const res = await apiFetch('/api/phoenix-snapshot')
+        if (res.ok) {
+          const text = await res.text()
+          const snap = JSON.parse(text, reviveBigInt)
+          if (snap?.markets?.length) {
+            cachedSnap = snap
+            cachedSnapAt = Date.now()
+            writeLocalSnap(snap)
+            return snap
+          }
+        }
+      } catch (err) {
+        lastErr = err
+      }
+    }
+
+    if (cachedSnap) return cachedSnap
+    const staleLocal = readLocalSnap(true)
+    if (staleLocal) {
+      cachedSnap = staleLocal.snap
+      cachedSnapAt = staleLocal.ts
+      return cachedSnap
+    }
+    throw lastErr || new Error('Phoenix exchange snapshot unavailable')
+  })().finally(() => {
+    inFlightSnap = null
+  })
+
+  return inFlightSnap
+}
+
+async function getLatestStatsCached(client = getNativeClient()) {
+  if (cachedStats && Date.now() - cachedStatsAt < STATS_TTL_MS) {
+    return cachedStats
+  }
+  if (inFlightStats) return inFlightStats
+  inFlightStats = (async () => {
+    const res = await client.api.markets().getLatestMarketsStats()
+    cachedStats = res
+    cachedStatsAt = Date.now()
+    return res
+  })().finally(() => {
+    inFlightStats = null
+  })
+  return inFlightStats
 }
 
 export function isFlightBuilderConfigured() {
@@ -1469,8 +1587,8 @@ export async function buildPhoenixWithdrawTx({
 export async function fetchAllPhoenixPerpMarketsWithStats() {
   const client = getNativeClient()
   const [snapRes, statsRes] = await Promise.allSettled([
-    client.api.exchange().getSnapshot(),
-    client.api.markets().getLatestMarketsStats(),
+    getExchangeSnap(client),
+    getLatestStatsCached(client),
   ])
 
   const statsMap = new Map()

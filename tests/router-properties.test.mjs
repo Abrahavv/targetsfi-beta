@@ -1,3 +1,4 @@
+import fs from 'node:fs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
@@ -30,11 +31,15 @@ import {
   fetchWalletUsdcBalance,
   maybeWrapWithFlight,
   resolvePhoenixProgramId,
+  fetchAllPhoenixPerpMarketsWithStats,
 } from '../src/core/phoenix/PhoenixNativeService.js'
+import { ensureWasmLoaded } from '../src/core/rust/targetsfiBridge.js'
 import {
   CURATED_PAIR_PRESETS,
   FALLBACK_MARKETS,
+  compileAtomicPairInstructions,
   computeDeltaRebalancePlan,
+  computeSyntheticPairPlan,
   evaluatePairNetEdge,
 } from '../src/core/phoenix/PhoenixPairEngine.js'
 
@@ -451,4 +456,136 @@ test('P7 (Delta Rebalance & Deposit/Withdraw Safety): monotonic drift reduction 
 
   const bal = await fetchWalletUsdcBalance(user, 'https://mainnet.helius-rpc.com/?api-key=bad-key')
   assert.ok(Number.isFinite(bal) && bal >= 0)
+})
+
+test('P8 (Dual-Leg Compiler & $1.00 USDC Micro-Margin): compiles FOK/Maker/Close without mktA error across all 5 pairs', async () => {
+  const wasmBytes = fs.readFileSync(new URL('../src/core/wasm/targetsfi_wasm_bg.wasm', import.meta.url))
+  const loadedWasm = await ensureWasmLoaded(wasmBytes)
+  assert.ok(loadedWasm, 'Rust WASM module must load in test suite')
+  const liveRes = await fetchAllPhoenixPerpMarketsWithStats().catch(() => ({ live: false, markets: [] }))
+  const marketList = liveRes.live && liveRes.markets.length > 0 ? liveRes.markets : FALLBACK_MARKETS
+  const auth = PHOENIX_BUILDER_AUTHORITY // deterministic valid authority (also tests self-wrap skip)
+  const extAuth = 'G1ETRKzCnWB5Moa78Vph6pu5SZynbJQNW3a1y2xLegR'
+
+  const activeTelemetry = (pxA, pxB, inv = false) => ({
+    pxA,
+    pxB,
+    bookA: { asks: [[pxA, 1000]], bids: [[pxA * 0.9995, 1000]], spreadBps: 2 },
+    bookB: { asks: [[pxB * 1.0005, 1000]], bids: [[pxB, 1000]], spreadBps: 2 },
+    stats: {
+      olsBeta: 1.0,
+      zScore: inv ? 2.1 : -2.1,
+      hurst: 0.38,
+      halfLifeHours: 10,
+      isMeanReverting: true,
+      rawRust: {
+        alpha: 0,
+        ols_beta: 1.0,
+        correlation: 0.9,
+        std_eps: 0.015,
+        std_spread_pct: 1.5,
+        live_residual_pct: inv ? 3.15 : -3.15,
+        z_score: -2.1,
+        hurst: 0.38,
+        half_life_hours: 10,
+        is_mean_reverting: true,
+        regime_label: 'Strong Mean Reversion (OU)',
+        rel_change_pct: 0,
+        signal_state: 'ACTIONABLE_LONG_A',
+        recommended_invert: false,
+        expected_reversion_bps: 277.5,
+        stop_divergence_bps: 165,
+        confidence: 0.85,
+      },
+    },
+    netFundingHourlyBps: 0.1,
+  })
+
+  for (const preset of CURATED_PAIR_PRESETS) {
+    for (const invert of [false, true]) {
+      const symA = invert ? preset.shortSym : preset.longSym
+      const symB = invert ? preset.longSym : preset.shortSym
+      const mA = marketList.find((m) => m.symbol === symA)
+      const mB = marketList.find((m) => m.symbol === symB)
+      assert.ok(mA && mB, `Markets missing for ${symA}/${symB}`)
+
+      const pxA = Number(mA.priceUsd || 100)
+      const pxB = Number(mB.priceUsd || 100)
+      const tel = activeTelemetry(pxA, pxB, false)
+
+      // $1.00 USDC micro-capital must succeed in FOK & Maker modes
+      for (const style of ['fok', 'maker']) {
+        const plan = computeSyntheticPairPlan({
+          marketA: mA,
+          marketB: mB,
+          telemetry: tel,
+          marginUsd: 1.0,
+          leverage: 3,
+          weighting: 'beta',
+          executionStyle: style,
+          allowOverride: false,
+        })
+        assert.equal(plan.valid, true, `${symA}/${symB} (${style}) $1.00 failed: ${plan.error}`)
+        assert.ok(plan.requiredMarginUsd <= 1.0, `${symA}/${symB} reqMargin=${plan.requiredMarginUsd} > $1.00`)
+        assert.ok(plan.legA.baseLots >= 1 && plan.legB.baseLots >= 1)
+
+        // Compile instructions for open & close using external authority
+        for (const action of style === 'fok' ? ['open', 'close'] : ['open']) {
+          const compiled = await compileAtomicPairInstructions({
+            authorityAddress: extAuth,
+            marketA: mA,
+            marketB: mB,
+            plan,
+            action,
+          })
+          assert.ok(compiled.phoenixIxCount >= 2)
+          assert.ok(compiled.wireBytesLength <= 1232, `${symA}/${symB} ${style}/${action} wireBytes=${compiled.wireBytesLength}`)
+          const vtx = new VersionedTransaction(
+            new TransactionMessage({
+              payerKey: new PublicKey(extAuth),
+              recentBlockhash: '11111111111111111111111111111111',
+              instructions: [
+                ComputeBudgetProgram.setComputeUnitLimit({ units: 450_000 }),
+                ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 15_000 }),
+                ...compiled.web3Ixs,
+              ],
+            }).compileToV0Message(),
+          )
+          assert.doesNotThrow(() =>
+            assertTransactionSafety(vtx, {
+              expectedFeePayer: extAuth,
+              phoenixProgramId: PHOENIX_PERP_PROGRAM_ID_FALLBACK,
+              flightProgramId: PHOENIX_FLIGHT_PROGRAM_ID,
+              allowSplToken: false,
+            }),
+          )
+        }
+      }
+    }
+  }
+
+  // Sub-IM margin ($0.05) must fail closed even with allowOverride=true
+  const sol = marketList.find((m) => m.symbol === 'SOL')
+  const eth = marketList.find((m) => m.symbol === 'ETH')
+  const blocked = computeSyntheticPairPlan({
+    marketA: sol,
+    marketB: eth,
+    telemetry: activeTelemetry(sol.priceUsd || 70, eth.priceUsd || 1650),
+    marginUsd: 0.05,
+    leverage: 3,
+    executionStyle: 'fok',
+    allowOverride: true,
+  })
+  assert.equal(blocked.valid, false)
+  assert.ok(String(blocked.signalGateReason).startsWith('Min 1-lot'))
+  assert.ok(auth)
+})
+
+test('P9 (Atomic Close All): buildAtomicCloseAllTx rejects empty positions cleanly', async () => {
+  const { buildAtomicCloseAllTx } = await import('../src/core/phoenix/PhoenixPairEngine.js')
+  assert.equal(typeof buildAtomicCloseAllTx, 'function')
+  await assert.rejects(
+    () => buildAtomicCloseAllTx({ account: '11111111111111111111111111111111', openPositions: [] }),
+    /No open positions to close/,
+  )
 })
