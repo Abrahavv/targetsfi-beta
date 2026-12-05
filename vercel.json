@@ -64,6 +64,10 @@
             "destination": "/api/helius-webhook"
         },
         {
+            "source": "/api/agents-leaderboard",
+            "destination": "/api/agents-leaderboard"
+        },
+        {
             "source": "/(.*)",
             "destination": "/"
         }

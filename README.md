@@ -32,6 +32,11 @@
 3. **`/agents` — Phoenix Agent Auditor & Official SAS Registry (Mainnet Read + Solana Devnet SAS):**
    - **Protocol & Network:** Composable on-chain attestations on **Solana Devnet** using Solana Foundation's official **Solana Attestation Service (`SAS`)** (`22zoJMtdu4tQc2PzL74ZUT7FrwgB1Udec8DdW4yw4BdG`).
    - **Deterministic Logic:** Reads live **Solana Mainnet** Phoenix CLOB fills & subaccount state → computes deterministic **Rust WASM Trust Score (`0–100`)** across 5 pillars (Profit Factor `25`, Win Rate `20`, Drawdown `25`, Margin Health `15`, Track Record `15`) → hashes metrics with **SHA-256** → serializes Borsh payload → executes atomic **Devnet `CreateCredential + CreateSchema + CreateAttestation / RefreshAttestation`** → decodes & verifies the **Attestation PDA** on-chain (plus 0-gas **Ed25519** signed proof option).
+   - **Agent Trust Tiers:**
+     - **Tier S — Elite / Institutional (`85–100`):** Very high risk-adjusted return, strict drawdown control, and consistency across market regimes.
+     - **Tier A — Consistent (`60–84`):** Profitable, disciplined long-term strategy with moderate volatility or regime sensitivity.
+     - **Tier B — Developing (`45–59`):** Capable of strong runs, but struggles in sideways/volatile markets with execution or risk-sizing gaps.
+     - **Tier C — High Risk / Non-Viable (`0–44`):** Impulsive or over-leveraged trading without a defined plan and high account-blowup risk.
 
 ### Six capabilities Phoenix Native UI does not have
 
@@ -42,7 +47,7 @@
 | **3. Cross-Venue Liquidity Map (`/liquidity-heatmap`)** | Single-venue Phoenix book only | Aggregated **Binance + Hyperliquid + Phoenix** orderbook walls & 200-bin Rust WASM liquidation density pools with 1-click routing into `/perp` or `/delta` |
 | **4. 1-Tx Atomic OCO Brackets & Dual-Leg Stat-Arb** | 3–4 separate transactions & wallet popups (leg-risk) | **1 Atomic V0 Transaction**: `ComputeBudget` + `ConditionalOrders` init + Entry + native **OCO TP/SL** (`/perp`), or **1-Tx Dual-Leg Beta-Neutral Pair** (`/delta`) with OLS Beta, OU Half-Life & Hurst filter (`H < 0.50`) |
 | **5. Multi-Subaccount Portfolio + Ghost Mode + Paginated Journal** | Basic history list; no quant audit | Live **`/portfolio`** (`Value`, `Cum PnL`, `Daily PnL`, Margin Health, Exposure Breakdown, `?ghost=<WALLET>`) + cursor-paginated **`/trading-journal`** with TWAP closed-trade aggregation & exact VWAP reconstruction |
-| **6. Phoenix Agent Auditor & Official SAS Registry (`/agents`)** | No agent trust scoring or composable proof | Live Mainnet **0–100 Trust Score** + SHA-256 digest, **Verified Leaderboard**, **0-Gas Ed25519 Signed Proof**, and composable **Solana Attestation Service (`SAS`) PDA** (`22zoJMtd…4BdG` on Devnet) |
+| **6. Phoenix Agent Auditor & Official SAS Registry (`/agents`)** | No agent trust scoring or composable proof | **0–100 Trust Score** (computed from live Mainnet Phoenix fills) + SHA-256 digest, **Verified Leaderboard**, **0-Gas Ed25519 Signed Proof**, and composable **Solana Attestation Service (`SAS`) PDA** (`22zoJMtd…4BdG` on **Solana Devnet**) |
 
 ### Complete Spot & Quantitative Toolset
 
@@ -76,7 +81,7 @@ flowchart TD
   D --> E["assertTransactionSafety Gate<br/>feePayer === User · Program ID Allowlist · SystemProgram Blocked"]
   E --> F["Zero-Trust Helius Proxy (/api/rpc)<br/>HttpOnly HMAC Session · 1k Singleflight · Pre-Flight Sim"]
   F --> G["Non-Custodial Wallet Sign (Solflare / Phantom / Backpack)<br/>Solana Mainnet-Beta · Phoenix Perps (EtrnLzgb...)"]
-  G --> H["Post-Trade Verification &amp; Composable Reputation<br/>/portfolio (Ghost Mode) · /trading-journal · /agents Official SAS PDA"]
+  G --> H["Post-Trade Verification &amp; Composable Reputation<br/>/portfolio (Ghost Mode) · /trading-journal · /agents Official SAS PDA (Devnet)"]
 ```
 
 ---

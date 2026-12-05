@@ -5,7 +5,7 @@
     <div class="max-w-6xl mx-auto flex flex-col lg:flex-row justify-between items-start lg:items-center mb-4 gap-4 animate-fade-in-up">
       <div>
         <h2 class="text-xl lg:text-2xl font-bold text-white mb-0">Portfolio</h2>
-        <p class="text-[11px] text-zinc-400">Solana accumulation goals · Rust WASM evaluation</p>
+        <p class="text-[11px] text-zinc-400">Solana accumulation goals · Portfolio evaluation</p>
       </div>
       
       <!-- Action Controls -->
@@ -47,7 +47,7 @@
         </span>
       </div>
       <div class="rounded-2xl bg-[#10131A] border border-white/[0.08] p-3.5">
-        <span class="text-[10px] font-mono uppercase tracking-wider text-zinc-500 block">Overall Progress (Rust WASM)</span>
+        <span class="text-[10px] font-mono uppercase tracking-wider text-zinc-500 block">Overall Progress</span>
         <span class="text-lg font-bold font-mono text-emerald-400">{{ portfolioSummary.overall_progress_pct.toFixed(1) }}%</span>
       </div>
     </div>

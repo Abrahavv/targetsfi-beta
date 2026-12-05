@@ -1071,7 +1071,7 @@ function renderChart() {
           ? values.map((v) => (v >= 0 ? 'rgba(16,185,129,0.75)' : 'rgba(244,63,94,0.75)'))
           : (c) => {
               const g = c.chart.ctx.createLinearGradient(0, 0, 0, c.chart.height)
-              const rgb = chartMode.value === 'value' ? '245,158,11' : (positive ? '16,185,129' : '244,63,94')
+              const rgb = chartMode.value === 'value' ? '56,189,248' : (positive ? '16,185,129' : '244,63,94')
               g.addColorStop(0, `rgba(${rgb},0.28)`)
               g.addColorStop(1, `rgba(${rgb},0.0)`)
               return g

@@ -121,7 +121,9 @@
         <div class="mx-auto flex flex-col" :class="currentToolKey === 'targetsperp' ? 'max-w-[1800px]' : currentToolKey === 'perp_portfolio' ? 'max-w-[1600px]' : 'max-w-[1400px]'">
           <RouterView v-slot="{ Component }">
             <transition name="page" mode="out-in">
-              <component :is="Component" :key="$route.path" @navigate="navigateTo" />
+              <KeepAlive :include="['TargetsPerp', 'TargetBox']">
+                <component :is="Component" :key="$route.path" @navigate="navigateTo" />
+              </KeepAlive>
             </transition>
           </RouterView>
 

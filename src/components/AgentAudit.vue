@@ -18,7 +18,7 @@
           <div class="flex items-center gap-2 flex-wrap">
             <h1 class="text-lg sm:text-xl font-bold text-white tracking-tight">Phoenix Agent Auditor & SAS Registry</h1>
             <span class="px-2 py-0.5 rounded-md bg-blue-500/15 border border-blue-500/30 text-[10px] font-mono font-bold text-blue-300">
-              RUST WASM SCORING
+              ON-CHAIN SCORING
             </span>
             <span class="px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-500/30 text-[10px] font-mono font-bold text-emerald-300">
               OFFICIAL SAS PDA
@@ -286,12 +286,64 @@
       </div>
     </div>
 
+    <!-- Agent Trust Tier Thermometer -->
+    <div class="rounded-2xl bg-[#0D1017] border border-white/[0.08] p-4 space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <span class="text-xs font-bold text-white">Agent Trust Tier Scale (0–100)</span>
+        <span v-if="auditResult" class="text-[11px] font-mono text-zinc-400">
+          Active: <strong class="text-white">{{ auditResult.tier }}</strong> ({{ auditResult.trustScore }}/100)
+        </span>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-4 gap-2">
+        <div
+          class="p-2.5 rounded-xl border transition-all"
+          :class="auditResult && auditResult.trustScore >= 85 ? 'bg-emerald-500/15 border-emerald-400/60 ring-1 ring-emerald-400/40' : 'bg-[#090B0F] border-white/[0.06]'"
+        >
+          <div class="flex items-center justify-between text-[11px] font-mono font-bold text-emerald-300">
+            <span>Tier S · 85–100</span>
+            <span>Elite</span>
+          </div>
+          <p class="text-[10.5px] text-zinc-400 mt-1">Institutional · Very high risk-adjusted return and strict drawdown control.</p>
+        </div>
+        <div
+          class="p-2.5 rounded-xl border transition-all"
+          :class="auditResult && auditResult.trustScore >= 60 && auditResult.trustScore < 85 ? 'bg-sky-500/15 border-sky-400/60 ring-1 ring-sky-400/40' : 'bg-[#090B0F] border-white/[0.06]'"
+        >
+          <div class="flex items-center justify-between text-[11px] font-mono font-bold text-sky-300">
+            <span>Tier A · 60–84</span>
+            <span>Consistent</span>
+          </div>
+          <p class="text-[10.5px] text-zinc-400 mt-1">Profitable, disciplined long-term strategy with moderate volatility.</p>
+        </div>
+        <div
+          class="p-2.5 rounded-xl border transition-all"
+          :class="auditResult && auditResult.trustScore >= 45 && auditResult.trustScore < 60 ? 'bg-amber-500/15 border-amber-400/60 ring-1 ring-amber-400/40' : 'bg-[#090B0F] border-white/[0.06]'"
+        >
+          <div class="flex items-center justify-between text-[11px] font-mono font-bold text-amber-300">
+            <span>Tier B · 45–59</span>
+            <span>Developing</span>
+          </div>
+          <p class="text-[10.5px] text-zinc-400 mt-1">Capable of strong runs, but struggles in sideways/volatile markets.</p>
+        </div>
+        <div
+          class="p-2.5 rounded-xl border transition-all"
+          :class="auditResult && auditResult.trustScore < 45 ? 'bg-rose-500/15 border-rose-400/60 ring-1 ring-rose-400/40' : 'bg-[#090B0F] border-white/[0.06]'"
+        >
+          <div class="flex items-center justify-between text-[11px] font-mono font-bold text-rose-300">
+            <span>Tier C · 0–44</span>
+            <span>High Risk</span>
+          </div>
+          <p class="text-[10.5px] text-zinc-400 mt-1">Non-Viable · Impulsive or over-leveraged trading with high blowup risk.</p>
+        </div>
+      </div>
+    </div>
+
     <!-- Audited Phoenix Agents Leaderboard -->
     <div class="rounded-2xl bg-[#0D1017] border border-white/[0.08] overflow-hidden">
       <div class="px-5 py-3.5 border-b border-white/[0.07] flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 class="text-sm font-bold text-white">Verified Phoenix Agents Leaderboard</h2>
-          <p class="text-[11px] text-zinc-500">Ranked by deterministic Rust WASM Trust Score (0–100). Attestations anchor into Official Solana Attestation Service PDAs.</p>
+          <p class="text-[11px] text-zinc-500">Ranked by deterministic Trust Score (0–100). Attestations anchor into Official Solana Attestation Service PDAs.</p>
         </div>
         <span class="text-[11px] font-mono text-zinc-400">{{ sortedLeaderboard.length }} Audited Agents</span>
       </div>
@@ -319,16 +371,16 @@
               class="border-b border-white/[0.04] hover:bg-white/[0.02]"
             >
               <td class="py-2.5 px-4 font-bold text-zinc-400">#{{ idx + 1 }}</td>
-              <td class="py-2.5 px-3">
-                <div class="font-sans font-bold text-white">{{ row.name }}</div>
-                <div class="text-[10px] text-zinc-500">{{ shortAddr(row.wallet) }}</div>
+              <td class="py-2.5 px-3 whitespace-nowrap">
+                <span class="font-sans font-bold text-white">{{ row.name }}</span>
+                <span class="text-[10px] text-zinc-500 ml-1.5">{{ shortAddr(row.wallet) }}</span>
               </td>
               <td class="py-2.5 px-3 font-extrabold text-sm" :class="tierColor(row.trustScore)">
                 {{ row.trustScore }}
               </td>
               <td class="py-2.5 px-3">
-                <span class="px-2 py-0.5 rounded text-[10px] font-bold border" :class="tierBadgeClass(row.trustScore)">
-                  {{ row.tier }}
+                <span class="px-2 py-0.5 rounded text-[10px] font-bold border whitespace-nowrap" :class="tierBadgeClass(row.trustScore)">
+                  {{ shortTierLabel(row.trustScore) }}
                 </span>
               </td>
               <td class="py-2.5 px-3 text-white">{{ fmtUsd(row.equityUsd) }}</td>
@@ -337,10 +389,10 @@
               </td>
               <td class="py-2.5 px-3 text-blue-300">{{ Number(row.profitFactor || 0).toFixed(2) }}</td>
               <td class="py-2.5 px-3 text-zinc-200">{{ Number(row.winRatePct || 0).toFixed(1) }}%</td>
-              <td class="py-2.5 px-3">
-                <div class="flex items-center gap-1.5">
+              <td class="py-2.5 px-3 whitespace-nowrap">
+                <div class="inline-flex items-center gap-1.5 whitespace-nowrap">
                   <span
-                    class="px-1.5 py-0.5 rounded text-[9.5px] font-bold"
+                    class="px-1.5 py-0.5 rounded text-[9.5px] font-bold whitespace-nowrap"
                     :class="row.pda
                       ? 'bg-emerald-500/20 text-emerald-300'
                       : 'bg-blue-500/15 text-blue-300'"
@@ -374,19 +426,21 @@
                   </button>
                 </div>
               </td>
-              <td class="py-2.5 px-4 text-right space-x-1.5">
-                <button
-                  @click="quickAudit(row.wallet, row.name)"
-                  class="px-2 py-1 rounded bg-white/[0.06] hover:bg-white/[0.12] text-zinc-200 text-[10.5px] font-semibold"
-                >
-                  Audit
-                </button>
-                <button
-                  @click="router.push({ path: '/portfolio', query: { ghost: row.wallet } })"
-                  class="px-2 py-1 rounded bg-blue-500/15 hover:bg-blue-500/25 text-blue-300 text-[10.5px] font-semibold"
-                >
-                  Ghost ↗
-                </button>
+              <td class="py-2.5 px-4 text-right whitespace-nowrap">
+                <div class="inline-flex items-center gap-1.5 whitespace-nowrap">
+                  <button
+                    @click="quickAudit(row.wallet, row.name)"
+                    class="px-2 py-1 rounded bg-white/[0.06] hover:bg-white/[0.12] text-zinc-200 text-[10.5px] font-semibold"
+                  >
+                    Audit
+                  </button>
+                  <button
+                    @click="router.push({ path: '/portfolio', query: { ghost: row.wallet } })"
+                    class="px-2 py-1 rounded bg-blue-500/15 hover:bg-blue-500/25 text-blue-300 text-[10.5px] font-semibold"
+                  >
+                    Ghost ↗
+                  </button>
+                </div>
               </td>
             </tr>
           </tbody>
@@ -411,6 +465,7 @@ import {
 } from '../core/phoenix/AgentAttestationService.js'
 import { rustApi } from '../core/rust/targetsfiBridge.js'
 import { useProtocolStore } from '../stores/protocol.js'
+import { apiFetch } from '../core/api/sessionGuard.js'
 
 const router = useRouter()
 const protocolStore = useProtocolStore()
@@ -421,7 +476,7 @@ const DEFAULT_SEED_AGENTS = [
     name: 'Apex Alpha Vault',
     wallet: 'G1ETRKzCnWB5Moa78Vph6pu5SZynbJQNW3a1y2xLegR',
     trustScore: 91,
-    tier: 'AAA · Institutional',
+    tier: 'Tier S · Elite / Institutional',
     equityUsd: 2302453.12,
     realizedPnlUsd: 786327.23,
     profitFactor: 6.29,
@@ -429,6 +484,19 @@ const DEFAULT_SEED_AGENTS = [
     source: 'LIVE MAINNET',
     pda: 'B6S8tHKg7Zk2WqYCP79YNRkAS7GDRETCJCM49AXcLH9T',
     txUrl: 'https://solscan.io/tx/3CACAXz118UbCVdcuNNTMiN8NUeDELCixctfgzvL262eHDTNpoXTRh2yPKBrYuym33FERHxuGCtS789aBh1BD8q?cluster=devnet',
+  },
+  {
+    name: 'Agent 5FiG…EXxh',
+    wallet: '5FiG1F2BMEFzt1qH4FF1qdTsRo5NagK7tMELCKLCEXxh',
+    trustScore: 62,
+    tier: 'Tier A · Consistent',
+    equityUsd: 586725.53,
+    realizedPnlUsd: 1323.12,
+    profitFactor: 1.08,
+    winRatePct: 12.4,
+    source: 'LIVE MAINNET',
+    pda: 'GvDD2UTLgFzQgTESNBppEB1GXxcDXAaUi6dCVT2fbYsD',
+    txUrl: 'https://solscan.io/tx/64qMoziofkCmtHXpXkViEe4mibpz3vAGbajc3ozF7BWDDWoheFzuw39wqGoLnhStGKXbbALs6nswLvCyqLZhwvXV?cluster=devnet',
   },
 ]
 
@@ -460,7 +528,11 @@ function loadLeaderboard() {
         .map((r) => {
           const seed = seedByWallet.get(r.wallet)
           const txUrl = r.txUrl || (r.devnetTx ? `https://solscan.io/tx/${r.devnetTx}?cluster=devnet` : '') || seed?.txUrl || ''
-          return seed ? { ...seed, ...r, pda: r.pda || seed.pda, txUrl } : { ...r, txUrl }
+          const score = Number(r.trustScore ?? seed?.trustScore ?? 0)
+          const tier = String(r.tier || '').startsWith('Tier ')
+            ? r.tier
+            : (score >= 85 ? 'Tier S · Elite / Institutional' : score >= 60 ? 'Tier A · Consistent' : score >= 45 ? 'Tier B · Developing' : 'Tier C · High Risk / Non-Viable')
+          return seed ? { ...seed, ...r, tier, pda: r.pda || seed.pda, txUrl } : { ...r, tier, txUrl }
         })
       if (filtered.length > 0) return filtered
     }
@@ -483,10 +555,9 @@ function computeTrustScore({ profitFactor, winRatePct, maxDrawdownPct, accountHe
   )
   const total = Math.max(0, Math.min(100, pfScore + wrScore + ddScore + healthScore + trackScore))
   const tier =
-    total >= 85 ? 'AAA · Institutional' :
-    total >= 75 ? 'AA · Verified' :
-    total >= 60 ? 'A · Solid' :
-    total >= 45 ? 'B · Watchlist' : 'C · High Risk'
+    total >= 85 ? 'Tier S · Elite / Institutional' :
+    total >= 60 ? 'Tier A · Consistent' :
+    total >= 45 ? 'Tier B · Developing' : 'Tier C · High Risk / Non-Viable'
 
   return {
     trustScore: total,
@@ -583,6 +654,7 @@ async function auditWallet(aliasOverride = '') {
       totalVolumeUsd: Number(sync.totalVolumeUsd || 0),
       ...scored,
     }
+    upsertLeaderboardEntry({ pda: sasPda?.exists ? sasPda.pda : '' })
   } catch (err) {
     auditError.value = err?.message || 'Unable to audit wallet on Phoenix CLOB.'
   } finally {
@@ -614,6 +686,13 @@ function upsertLeaderboardEntry(extra = {}) {
   try {
     localStorage.setItem(LEADERBOARD_KEY, JSON.stringify(leaderboard.value))
   } catch {}
+  if (typeof window !== 'undefined') {
+    apiFetch('/api/agents-leaderboard', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(entry),
+    }).catch(() => {})
+  }
 }
 
 async function anchorOnDevnet() {
@@ -756,12 +835,36 @@ function tierColor(score) {
   return 'text-rose-400'
 }
 
+function shortTierLabel(score) {
+  const s = Number(score || 0)
+  if (s >= 85) return 'Elite'
+  if (s >= 60) return 'Consistent'
+  if (s >= 45) return 'Developing'
+  return 'High Risk'
+}
+
 function tierBadgeClass(score) {
-  if (score >= 85) return 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
-  if (score >= 70) return 'bg-blue-500/15 border-blue-500/35 text-blue-300'
-  if (score >= 55) return 'bg-amber-500/15 border-amber-500/35 text-amber-300'
-  return 'bg-rose-500/15 border-rose-500/35 text-rose-300'
+  if (score >= 85) return 'bg-emerald-500/15 border-emerald-400/40 text-emerald-300'
+  if (score >= 60) return 'bg-sky-500/15 border-sky-400/40 text-sky-300'
+  if (score >= 45) return 'bg-amber-500/15 border-amber-400/40 text-amber-300'
+  return 'bg-rose-500/15 border-rose-400/40 text-rose-300'
 }
 
 // Search input starts empty; user triggers audit manually or via Leaderboard / quick-fill chips.
+onMounted(async () => {
+  try {
+    const res = await apiFetch('/api/agents-leaderboard')
+    if (!res.ok) return
+    const data = await res.json()
+    if (Array.isArray(data?.agents) && data.agents.length > 0) {
+      const byWallet = new Map(leaderboard.value.map((r) => [r.wallet, r]))
+      for (const a of data.agents) {
+        if (!a?.wallet || a.wallet === '332xM3WW4ekckVhgLpRExdxoLw9byXgLtN8LNZVV4Uxt') continue
+        const prev = byWallet.get(a.wallet)
+        byWallet.set(a.wallet, prev ? { ...a, ...prev, pda: prev.pda || a.pda, txUrl: prev.txUrl || a.txUrl } : a)
+      }
+      leaderboard.value = Array.from(byWallet.values())
+    }
+  } catch {}
+})
 </script>

@@ -283,15 +283,15 @@ test('deepLinkSanitizer: validates /perp and /delta query params and rejects mal
   assert.deepEqual(badPerp, { sym: null, side: null, risk: null, tpUsd: null, lev: null })
 
   const validDeltaPreset = sanitizeDeltaQuery(
-    { pair: 'sol-eth', inv: '1', lev: '4', alloc: '0.5', style: 'maker' },
+    { pair: 'btc-eth', inv: '1', lev: '4', alloc: '0.5', style: 'maker' },
     FALLBACK_MARKETS,
     CURATED_PAIR_PRESETS,
   )
   assert.deepEqual(validDeltaPreset, {
-    pairId: 'sol-eth',
+    pairId: 'btc-eth',
     inv: true,
     longSym: 'ETH',
-    shortSym: 'SOL',
+    shortSym: 'BTC',
     lev: 4,
     alloc: 0.5,
     style: 'maker',

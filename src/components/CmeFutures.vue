@@ -120,7 +120,7 @@
           </div>
 
           <div v-if="wasmParityContracts !== null" class="flex items-center justify-between px-3 py-1.5 rounded-lg bg-emerald-500/5 border border-emerald-500/20 text-[10.5px] font-mono text-zinc-400">
-            <span>Rust WASM CME Parity</span>
+            <span>CME Engine Parity</span>
             <span class="text-emerald-400 font-bold">{{ wasmParityContracts }} contracts</span>
           </div>
         </div>

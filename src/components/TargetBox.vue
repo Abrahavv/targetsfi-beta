@@ -11,7 +11,7 @@
           </div>
           <div>
             <div class="flex items-center gap-2">
-              <span class="text-sm font-bold text-white">{{ longSymbol }} / {{ shortSymbol }}</span>
+              <span class="text-sm font-bold text-white">{{ basePreset.longSym }} / {{ basePreset.shortSym }}</span>
               <span class="px-1.5 py-0.5 rounded bg-emerald-500/15 text-[10px] font-mono text-emerald-300 font-semibold">
                 Delta-Neutral ≈ $0
               </span>
@@ -395,7 +395,7 @@
           <!-- Right Column: Sticky Execution Panel -->
           <aside class="lg:col-span-5 rounded-2xl bg-[#10131A] border border-white/[0.08] p-5 space-y-4 lg:sticky lg:top-6">
             <div class="flex items-center justify-between">
-              <h2 class="text-sm font-bold text-white">{{ longSymbol }} / {{ shortSymbol }}</h2>
+              <h2 class="text-sm font-bold text-white">{{ basePreset.longSym }} / {{ basePreset.shortSym }}</h2>
               <span class="text-xs font-mono text-emerald-400">+${{ currentDayTargetUsd.toFixed(2) }} Today</span>
             </div>
 
@@ -958,15 +958,19 @@ async function refreshPairData() {
   const reqShort = shortSymbol.value
   loadingPair.value = true
   try {
-    const [telRes, mARes, mBRes] = await Promise.allSettled([
-      fetchLivePairTelemetry(reqLong, reqShort),
-      fetchMarketMicrostructure(reqLong),
-      fetchMarketMicrostructure(reqShort),
-    ])
-    if (reqId !== pairFetchSeq || isUnmounted) return
-    if (telRes.status === 'fulfilled') telemetry.value = telRes.value
-    if (mARes.status === 'fulfilled') microA.value = mARes.value
-    if (mBRes.status === 'fulfilled') microB.value = mBRes.value
+    const telPromise = fetchLivePairTelemetry(reqLong, reqShort).then((tel) => {
+      if (reqId === pairFetchSeq && !isUnmounted) telemetry.value = tel
+      return tel
+    })
+    const microAPromise = fetchMarketMicrostructure(reqLong).then((mA) => {
+      if (reqId === pairFetchSeq && !isUnmounted) microA.value = mA
+      return mA
+    })
+    const microBPromise = fetchMarketMicrostructure(reqShort).then((mB) => {
+      if (reqId === pairFetchSeq && !isUnmounted) microB.value = mB
+      return mB
+    })
+    await Promise.allSettled([telPromise, microAPromise, microBPromise])
   } finally {
     if (reqId === pairFetchSeq) loadingPair.value = false
   }
@@ -976,6 +980,7 @@ let userSelectedPair = false
 
 async function selectPreset(preset, forceInverted = null, fromUser = true) {
   if (fromUser) userSelectedPair = true
+  const changedPair = activePresetId.value !== preset.id
   proOverride.value = false
   activePresetId.value = preset.id
   const scanInfo = pairScanMap.value[preset.id]
@@ -983,6 +988,11 @@ async function selectPreset(preset, forceInverted = null, fromUser = true) {
   isInverted.value = inv
   longSymbol.value = inv ? preset.shortSym : preset.longSym
   shortSymbol.value = inv ? preset.longSym : preset.shortSym
+  if (changedPair) {
+    telemetry.value = null
+    microA.value = null
+    microB.value = null
+  }
   await refreshPairData()
 }
 
@@ -1360,10 +1370,11 @@ onMounted(async () => {
     applyUrlPairParams(urlParams)
   }
 
-  // Load initial pair chart & markets immediately without waiting for full 5-pair scan
-  const [mktRes] = await Promise.all([
+  // Load initial pair chart, markets, and 5-pair scan in parallel
+  const [mktRes, , scan] = await Promise.all([
     fetchAllPhoenixPerpMarketsWithStats(),
     refreshPairData(),
+    scanTop5PairsSnapshot(),
     ensureWasmLoaded().then(() => {
       if (!isUnmounted) wasmReady.value = true
     }),
@@ -1382,8 +1393,6 @@ onMounted(async () => {
     }
   }
 
-  const scan = await scanTop5PairsSnapshot()
-  if (isUnmounted) return
   pairScanMap.value = scan.summaries
   bestSetupId.value = scan.bestPresetId
 

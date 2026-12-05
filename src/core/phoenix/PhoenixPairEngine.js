@@ -48,14 +48,14 @@ export function getPhoenixMarketReferralUrl(symbol = 'SOL') {
 }
 
 export const CURATED_PAIR_PRESETS = [
-  { id: 'sol-eth', longSym: 'SOL', shortSym: 'ETH', tag: 'L1 Flippening', thesis: 'Solana vs Ethereum (Neutral to crypto drawdown)' },
-  { id: 'btc-gold', longSym: 'BTC', shortSym: 'GOLD', tag: 'Hard Money', thesis: 'Bitcoin vs Physical Gold (Store of value)' },
+  { id: 'btc-eth', longSym: 'BTC', shortSym: 'ETH', tag: 'Majors Ratio', thesis: 'Bitcoin vs Ethereum (Neutral to crypto beta)' },
+  { id: 'gold-silver', longSym: 'GOLD', shortSym: 'SILVER', tag: 'Precious Metals', thesis: 'Gold vs Silver (Mint ratio mean reversion)' },
   { id: 'nvda-qqq', longSym: 'NVDA', shortSym: 'QQQ', tag: 'AI Alpha', thesis: 'Isolated NVIDIA alpha vs Nasdaq 100 drawdown' },
   { id: 'spcx-tsla', longSym: 'SPCX', shortSym: 'TSLA', tag: 'SpaceX Pre-IPO', thesis: 'SpaceX Pre-IPO vs Tesla (On-chain exclusive)' },
   { id: 'hype-sol', longSym: 'HYPE', shortSym: 'SOL', tag: 'DEX vs L1', thesis: 'HYPE relative strength vs Solana' },
 ]
 
-export const CORE_SYMBOLS = ['SOL', 'ETH', 'BTC', 'GOLD', 'NVDA', 'QQQ', 'SPCX', 'TSLA', 'HYPE']
+export const CORE_SYMBOLS = ['SOL', 'ETH', 'BTC', 'GOLD', 'SILVER', 'NVDA', 'QQQ', 'SPCX', 'TSLA', 'HYPE']
 
 export const FALLBACK_MARKETS = [
   { symbol: 'SOL', name: 'Solana', assetClass: 'crypto', priceUsd: 70.50, rawTickSize: 100, usdTickSize: 0.01, baseLotsDecimals: 2, takerFeeBps: 3.5, makerFeeBps: 0.5, maxLeverage: 25, marketPubkey: '71Si24E4uc3oCaPbPZTozC1ptSNNqygjjebxSmErSsC2', splinePubkey: '' },
@@ -433,16 +433,23 @@ export function computePairStatisticalAnalytics(candlesA, candlesB, livePxA = nu
   }
 }
 
+function withSoftTimeout(promise, ms = 3500) {
+  return Promise.race([
+    promise,
+    new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms)),
+  ])
+}
+
 export async function fetchLivePairTelemetry(symA, symB) {
   await ensureWasmLoaded()
   const client = getPhoenixClient()
   const [obARes, obBRes, canARes, canBRes, fundARes, fundBRes] = await Promise.allSettled([
-    getCachedOrderbook(client, symA),
-    getCachedOrderbook(client, symB),
-    getCachedCandles(client, symA, { timeframe: '1h', limit: 72, enableExternalSource: true }),
-    getCachedCandles(client, symB, { timeframe: '1h', limit: 72, enableExternalSource: true }),
-    getCachedFunding(client, symA),
-    getCachedFunding(client, symB),
+    withSoftTimeout(getCachedOrderbook(client, symA), 3500),
+    withSoftTimeout(getCachedOrderbook(client, symB), 3500),
+    withSoftTimeout(getCachedCandles(client, symA, { timeframe: '1h', limit: 72, enableExternalSource: true }), 4000),
+    withSoftTimeout(getCachedCandles(client, symB, { timeframe: '1h', limit: 72, enableExternalSource: true }), 4000),
+    withSoftTimeout(getCachedFunding(client, symA), 3000),
+    withSoftTimeout(getCachedFunding(client, symB), 3000),
   ])
 
   const bookA = obARes.status === 'fulfilled' ? extractL2Book(obARes.value) : null
@@ -550,14 +557,14 @@ export async function scanTop5PairsSnapshot() {
 
   const client = getPhoenixClient()
   const candleEntries = []
-  for (let i = 0; i < CORE_SYMBOLS.length; i += 3) {
-    const batch = CORE_SYMBOLS.slice(i, i + 3)
+  for (let i = 0; i < CORE_SYMBOLS.length; i += 4) {
+    const batch = CORE_SYMBOLS.slice(i, i + 4)
     const batchRes = await Promise.allSettled(
       batch.map(async (sym) => [sym, await getCachedCandles(client, sym, { timeframe: '1h', limit: 72, enableExternalSource: true })]),
     )
     candleEntries.push(...batchRes)
-    if (i + 3 < CORE_SYMBOLS.length) {
-      await new Promise((r) => setTimeout(r, 120))
+    if (i + 4 < CORE_SYMBOLS.length) {
+      await new Promise((r) => setTimeout(r, 40))
     }
   }
   const candleMap = new Map()

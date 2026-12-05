@@ -1205,7 +1205,7 @@ const mainnetConn = new Connection(MAINNET_RPC_URL, 'confirmed')
 const flightEnabled = isFlightBuilderConfigured()
 
 const markets = ref(FALLBACK_MARKETS.map((m) => ({ ...m })))
-const favorites = ref([...DEFAULT_FAVORITES])
+const favorites = ref([])
 const selectedSymbol = ref('BTC')
 const showMarketPicker = ref(false)
 const marketPickerWrap = ref(null)
@@ -1305,22 +1305,47 @@ function normalizeSymKey(sym) {
   return String(sym || '').trim().toUpperCase()
 }
 
-function loadFavorites() {
+function favoritesStorageKey(wallet = protocolStore.walletAddress) {
+  const w = String(wallet || '').trim()
+  return w ? `${FAVORITES_STORAGE_KEY}:${w}` : ''
+}
+
+function loadFavorites(wallet = protocolStore.walletAddress) {
+  const key = favoritesStorageKey(wallet)
+  if (!key) {
+    favorites.value = []
+    return
+  }
   try {
-    const raw = localStorage.getItem(FAVORITES_STORAGE_KEY)
-    if (raw === null) return
-    const parsed = JSON.parse(raw)
-    if (Array.isArray(parsed)) {
-      favorites.value = parsed.map((s) => String(s).trim()).filter(Boolean)
+    const raw = localStorage.getItem(key)
+    if (raw === null) {
+      favorites.value = []
+      return
     }
+    const parsed = JSON.parse(raw)
+    favorites.value = Array.isArray(parsed)
+      ? parsed.map((s) => String(s).trim()).filter(Boolean)
+      : []
+  } catch {
+    favorites.value = []
+  }
+}
+
+function persistFavorites(wallet = protocolStore.walletAddress) {
+  const key = favoritesStorageKey(wallet)
+  if (!key) return
+  try {
+    localStorage.setItem(key, JSON.stringify(favorites.value))
   } catch {}
 }
 
-function persistFavorites() {
-  try {
-    localStorage.setItem(FAVORITES_STORAGE_KEY, JSON.stringify(favorites.value))
-  } catch {}
-}
+watch(
+  () => protocolStore.walletAddress,
+  (w) => {
+    loadFavorites(w)
+  },
+  { immediate: true },
+)
 
 function isFavorite(sym) {
   const key = normalizeSymKey(sym)
@@ -1328,6 +1353,10 @@ function isFavorite(sym) {
 }
 
 function toggleFavorite(sym) {
+  if (!protocolStore.walletAddress) {
+    protocolStore.openWalletModal()
+    return
+  }
   const clean = String(sym || '').trim()
   const key = normalizeSymKey(clean)
   if (!key) return

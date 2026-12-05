@@ -18,10 +18,8 @@
                 SOLANA MAINNET · PHOENIX CLOB
               </span>
               <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/[0.04] border border-white/[0.08] text-[10.5px] font-mono text-zinc-300">
-                Rust WASM
-                <span :class="wasmReady ? 'text-emerald-400 font-bold' : 'text-zinc-500'">
-                  {{ wasmReady ? wasmLatencyLabel : '…' }}
-                </span>
+                <span class="w-1.5 h-1.5 rounded-full" :class="wasmReady ? 'bg-emerald-400' : 'bg-zinc-500'" />
+                Quant Engine
               </span>
             </div>
 
@@ -270,7 +268,7 @@
       <!-- Footer -->
       <footer class="pt-4 border-t border-white/[0.06] flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-500 font-mono">
         <span>TargetsFi © 2026 · Institutional Execution & Quant Terminal</span>
-        <span>Solana Mainnet · Phoenix CLOB · Rust WASM · Helius RPC</span>
+        <span>Solana Mainnet · Phoenix CLOB · Quant Engine · Helius RPC</span>
       </footer>
     </div>
   </section>
@@ -372,7 +370,7 @@ const coreTools = [
     key: 'journaling',
     title: 'On-Chain Journal',
     badge: 'Verified',
-    desc: 'Paginated Phoenix CLOB fill sync, TWAP closed-trade aggregation, Rust WASM Profit Factor, and Solscan proofs.',
+    desc: 'Paginated Phoenix CLOB fill sync, TWAP closed-trade aggregation, Quantitative Profit Factor, and Solscan proofs.',
   },
   {
     key: 'targets',
@@ -389,8 +387,8 @@ const coreTools = [
   {
     key: 'dex',
     title: 'Calculators',
-    badge: 'Rust WASM',
-    desc: 'Deterministic Perp, Forex, CME, EV/Kelly, and Compound Interest calculators verified by Rust WASM.',
+    badge: 'Quant Engine',
+    desc: 'Deterministic Perp, Forex, CME, EV/Kelly, and Compound Interest calculators verified by the Quant Engine.',
   },
 ]
 

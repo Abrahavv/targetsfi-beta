@@ -75,7 +75,7 @@
             class="absolute right-0 top-8 w-80 rounded-2xl bg-[#111622] border border-white/[0.12] shadow-2xl p-3.5 z-50 space-y-3 text-xs"
           >
             <div class="flex items-center justify-between">
-              <span class="font-bold text-white">Unlimited Indicators (Rust WASM)</span>
+              <span class="font-bold text-white">Unlimited Indicators</span>
               <button @click="showIndMenu = false" class="text-zinc-400 hover:text-white p-0.5" title="Close">
                 <svg class="w-3.5 h-3.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8">
                   <path d="M4 4l8 8M12 4l-8 8" stroke-linecap="round" />
