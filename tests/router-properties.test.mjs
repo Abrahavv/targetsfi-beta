@@ -204,7 +204,24 @@ test('P3 (Deep-Link Fuzzing): sanitizePerpQuery & sanitizeDeltaQuery reject XSS/
   }
 })
 
-test('P4 (Flight Attribution & Builder Wallet): programId resolved, external wallets wrap to builder PDA, self-fee blocked', async () => {
+async function runWith429Retry(fn, retries = 2) {
+  for (let i = 0; i <= retries; i++) {
+    try {
+      return await fn()
+    } catch (err) {
+      const msg = String(err?.message || err || '')
+      if (i < retries && (msg.includes('429') || msg.includes('rate_limited'))) {
+        await new Promise((r) => setTimeout(r, 1500 * (i + 1)))
+        continue
+      }
+      throw err
+    }
+  }
+}
+
+const testLive = (name, fn) => test(name, () => runWith429Retry(fn))
+
+testLive('P4 (Flight Attribution & Builder Wallet): programId resolved, external wallets wrap to builder PDA, self-fee blocked', async () => {
   const client = createPhoenixClient({ auth: false })
   const snap = await client.api.exchange().getSnapshot()
   const resolvedPid = resolvePhoenixProgramId(snap, client)
@@ -327,7 +344,7 @@ test('P5 (Virgin Referral 8199BEQA): self-referral blocked and default code pinn
   )
 })
 
-test('P6 (Order Execution Atomicity & No-SL Mode): wireBytes <= 1232, no-SL omits ConditionalOrders, Maker omits ReduceOnly', async () => {
+testLive('P6 (Order Execution Atomicity & No-SL Mode): wireBytes <= 1232, no-SL omits ConditionalOrders, Maker omits ReduceOnly', async () => {
   const fundedAuth = 'So11111111111111111111111111111111111111112'
   const zeroSolAuth = randomPubkey(createPrng(606)).toBase58()
   for (const side of ['buy', 'sell']) {
@@ -406,7 +423,7 @@ test('P6 (Order Execution Atomicity & No-SL Mode): wireBytes <= 1232, no-SL omit
   )
 })
 
-test('P7 (Delta Rebalance & Deposit/Withdraw Safety): monotonic drift reduction and strict allowlist enforcement', async () => {
+testLive('P7 (Delta Rebalance & Deposit/Withdraw Safety): monotonic drift reduction and strict allowlist enforcement', async () => {
   const rand = createPrng(707)
   for (let i = 0; i < 200; i++) {
     const pos = [

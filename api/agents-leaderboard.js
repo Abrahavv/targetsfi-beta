@@ -1,36 +1,30 @@
+import { dbQuery, isDbConfigured } from './_lib/db.js'
 import { enforceApiGuard } from './_lib/security.js'
 
 const BASE58_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/
 let tableReady = false
-let pgPool = null
 
-async function getPool() {
-  const url = process.env.DATABASE_URL || process.env.POSTGRES_URL || ''
-  if (!url) return null
-  if (!pgPool) {
-    const pgPkg = 'pg'
-    const { Pool } = await import(/* @vite-ignore */ pgPkg)
-    pgPool = new Pool({ connectionString: url, max: 3, ssl: { rejectUnauthorized: false } })
-  }
-  if (!tableReady) {
-    await pgPool.query(`
-      CREATE TABLE IF NOT EXISTS agents_leaderboard (
-        wallet TEXT PRIMARY KEY,
-        name TEXT NOT NULL,
-        trust_score INTEGER NOT NULL,
-        tier TEXT NOT NULL,
-        equity_usd DOUBLE PRECISION NOT NULL DEFAULT 0,
-        realized_pnl_usd DOUBLE PRECISION NOT NULL DEFAULT 0,
-        profit_factor DOUBLE PRECISION NOT NULL DEFAULT 0,
-        win_rate_pct DOUBLE PRECISION NOT NULL DEFAULT 0,
-        pda TEXT DEFAULT '',
-        tx_url TEXT DEFAULT '',
-        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-      )
-    `)
-    tableReady = true
-  }
-  return pgPool
+async function ensureTable() {
+  if (!isDbConfigured()) return false
+  if (tableReady) return true
+  const rows = await dbQuery(`
+    CREATE TABLE IF NOT EXISTS agents_leaderboard (
+      wallet TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      trust_score INTEGER NOT NULL,
+      tier TEXT NOT NULL,
+      equity_usd DOUBLE PRECISION NOT NULL DEFAULT 0,
+      realized_pnl_usd DOUBLE PRECISION NOT NULL DEFAULT 0,
+      profit_factor DOUBLE PRECISION NOT NULL DEFAULT 0,
+      win_rate_pct DOUBLE PRECISION NOT NULL DEFAULT 0,
+      pda TEXT DEFAULT '',
+      tx_url TEXT DEFAULT '',
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `)
+  if (rows === null) return false
+  tableReady = true
+  return true
 }
 
 export default async function handler(req, res) {
@@ -47,9 +41,8 @@ export default async function handler(req, res) {
       return
     }
     try {
-      const pool = await getPool()
-      if (!pool) return res.status(200).json({ agents: [] })
-      const { rows } = await pool.query(`
+      if (!(await ensureTable())) return res.status(200).json({ agents: [] })
+      const rows = await dbQuery(`
         SELECT wallet, name, trust_score AS "trustScore", tier,
                equity_usd AS "equityUsd", realized_pnl_usd AS "realizedPnlUsd",
                profit_factor AS "profitFactor", win_rate_pct AS "winRatePct",
@@ -58,7 +51,7 @@ export default async function handler(req, res) {
         ORDER BY trust_score DESC, updated_at DESC
         LIMIT 50
       `)
-      return res.status(200).json({ agents: rows || [] })
+      return res.status(200).json({ agents: Array.isArray(rows) ? rows : [] })
     } catch {
       return res.status(200).json({ agents: [] })
     }
@@ -97,9 +90,8 @@ export default async function handler(req, res) {
   const txUrl = String(body.txUrl || '').startsWith('https://solscan.io/') ? String(body.txUrl).slice(0, 200) : ''
 
   try {
-    const pool = await getPool()
-    if (!pool) return res.status(200).json({ ok: true, persisted: false })
-    await pool.query(
+    if (!(await ensureTable())) return res.status(200).json({ ok: true, persisted: false })
+    const rows = await dbQuery(
       `
       INSERT INTO agents_leaderboard (
         wallet, name, trust_score, tier, equity_usd, realized_pnl_usd,
@@ -119,7 +111,7 @@ export default async function handler(req, res) {
       `,
       [wallet, name, trustScore, tier, equityUsd, realizedPnlUsd, profitFactor, winRatePct, pda, txUrl],
     )
-    return res.status(200).json({ ok: true, persisted: true })
+    return res.status(200).json({ ok: true, persisted: rows !== null })
   } catch {
     return res.status(200).json({ ok: true, persisted: false })
   }

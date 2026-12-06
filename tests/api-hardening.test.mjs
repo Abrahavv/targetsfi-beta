@@ -10,6 +10,7 @@ import {
 import rpcHandler, { resetRpcCache } from '../api/rpc.js';
 import { buildBatchBurnInsert, buildBatchFillInsert } from '../api/helius-webhook.js';
 import phoenixSnapHandler, { serializeWithBigInt } from '../api/phoenix-snapshot.js';
+import agentsLeaderboardHandler from '../api/agents-leaderboard.js';
 import { getExchangeSnap } from '../src/core/phoenix/PhoenixNativeService.js';
 
 function createMockRes() {
@@ -342,4 +343,42 @@ test('getExchangeSnap singleflights concurrent callers and caches snapshot', asy
   assert.equal(b, a);
   assert.equal(c, a);
   assert.equal(d, a);
+});
+
+test('agents-leaderboard handler enforces method, origin/session guard, Base58 validation, and clean fallback', async () => {
+  const resMethod = createMockRes();
+  await agentsLeaderboardHandler({ method: 'DELETE', headers: {} }, resMethod);
+  assert.equal(resMethod.statusCode, 405);
+
+  const resGet = createMockRes();
+  await agentsLeaderboardHandler({ method: 'GET', headers: { host: 'localhost:5173' } }, resGet);
+  assert.equal(resGet.statusCode, 200);
+  assert.ok(Array.isArray(resGet.body?.agents));
+
+  await withProdEnv(async () => {
+    resetRateLimits();
+    const resNoOrigin = createMockRes();
+    await agentsLeaderboardHandler(
+      { method: 'POST', headers: { host: 'targetsfi.app' }, body: { wallet: '11111111111111111111111111111111' } },
+      resNoOrigin,
+    );
+    assert.equal(resNoOrigin.statusCode, 403);
+
+    const reqCookie = { headers: { host: 'targetsfi.app', origin: 'https://targetsfi.app', 'user-agent': 'TestUA/1.0' } };
+    const resCookie = createMockRes();
+    issueSessionCookie(reqCookie, resCookie);
+    const cookiePair = resCookie.getHeader('set-cookie').split(';')[0];
+
+    const resBadWallet = createMockRes();
+    await agentsLeaderboardHandler(
+      {
+        method: 'POST',
+        headers: { host: 'targetsfi.app', origin: 'https://targetsfi.app', cookie: cookiePair, 'user-agent': 'TestUA/1.0' },
+        body: { wallet: 'not-a-valid-wallet!' },
+      },
+      resBadWallet,
+    );
+    assert.equal(resBadWallet.statusCode, 400);
+    resetRateLimits();
+  });
 });

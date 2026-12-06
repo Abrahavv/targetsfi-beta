@@ -162,7 +162,21 @@
                   <path :d="chartGeometry.linePath" fill="none" stroke="#34d399" stroke-width="2.2" stroke-linecap="round" />
                   <circle :cx="chartGeometry.lastX" :cy="chartGeometry.lastY" r="4" fill="#34d399" />
                 </svg>
-                <span v-else class="text-xs text-zinc-500">Syncing 1h cointegration...</span>
+                <div v-else class="w-full h-full flex flex-col justify-between p-4 animate-pulse">
+                  <div class="h-2.5 w-32 rounded bg-white/[0.06]" />
+                  <div class="flex items-end gap-2 h-24">
+                    <div class="flex-1 h-1/3 rounded-t bg-white/[0.05]" />
+                    <div class="flex-1 h-2/3 rounded-t bg-white/[0.06]" />
+                    <div class="flex-1 h-1/2 rounded-t bg-white/[0.05]" />
+                    <div class="flex-1 h-5/6 rounded-t bg-white/[0.07]" />
+                    <div class="flex-1 h-2/5 rounded-t bg-white/[0.05]" />
+                    <div class="flex-1 h-3/4 rounded-t bg-white/[0.06]" />
+                  </div>
+                  <div class="flex items-center justify-between">
+                    <div class="h-2 w-20 rounded bg-white/[0.05]" />
+                    <div class="h-2 w-16 rounded bg-white/[0.05]" />
+                  </div>
+                </div>
               </div>
 
               <div v-else class="rounded-xl bg-[#090B0F] border border-white/[0.06] p-3.5 space-y-3">
@@ -467,9 +481,12 @@
               <button @click="executionStyle = 'maker'" class="py-2 px-3 rounded-xl border text-xs font-semibold" :class="executionStyle === 'maker' ? 'bg-white/[0.1] border-white/30 text-white' : 'bg-[#090B0F] border-white/[0.08] text-zinc-400'">Post-Only</button>
             </div>
 
-            <div v-if="p.requiredMarginUsd > 0" class="flex items-center justify-between text-[10.5px] font-mono text-zinc-400 px-1">
-              <span>Min 1-Lot IM: <strong class="text-zinc-200">${{ p.requiredMarginUsd.toFixed(2) }}</strong></span>
-              <span>Eff. Lev: <strong class="text-zinc-200">{{ p.effectiveLeverage.toFixed(1) }}x</strong></span>
+            <div v-if="p.requiredMarginUsd > 0" class="space-y-0.5 px-1">
+              <div class="flex items-center justify-between text-[10.5px] font-mono text-zinc-400">
+                <span>Min 1-Lot IM: <strong class="text-zinc-200">${{ p.requiredMarginUsd.toFixed(2) }}</strong></span>
+                <span>Eff. Lev: <strong class="text-zinc-200">{{ p.effectiveLeverage.toFixed(1) }}x</strong></span>
+              </div>
+              <p class="text-[10px] text-zinc-500">Legs sized by OLS β (variance-neutral), not 50/50 USD.</p>
             </div>
 
             <div class="p-3 rounded-xl border text-[11px] font-mono tabular-nums space-y-1.5" :class="p.edgeGate.passed ? 'bg-emerald-500/5 border-emerald-500/25' : 'bg-rose-500/10 border-rose-500/30'">

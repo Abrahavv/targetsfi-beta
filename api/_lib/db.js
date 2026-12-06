@@ -3,12 +3,14 @@
 
 const DB_TIMEOUT_MS = 4500;
 
+function getConnectionString() {
+  const conn = process.env.DATABASE_URL || process.env.POSTGRES_URL || '';
+  return typeof conn === 'string' ? conn.trim() : '';
+}
+
 export function isDbConfigured() {
-  const conn = process.env.DATABASE_URL;
-  return Boolean(
-    typeof conn === 'string' &&
-      (conn.trim().startsWith('postgres://') || conn.trim().startsWith('postgresql://'))
-  );
+  const conn = getConnectionString();
+  return Boolean(conn.startsWith('postgres://') || conn.startsWith('postgresql://'));
 }
 
 function getNeonHttpEndpoint(connStr) {
@@ -30,7 +32,7 @@ export async function dbQuery(sql, params = []) {
     throw new Error('SQL params must be an array');
   }
 
-  const connStr = process.env.DATABASE_URL;
+  const connStr = getConnectionString();
   if (!isDbConfigured()) return null;
 
   const endpoint = getNeonHttpEndpoint(connStr);
