@@ -16,6 +16,9 @@ dist-ssr
 .vscode/
 .agents/
 checklist.md
+HACKATHON_EVALUATION.md
+SECURITY.md
+PHOENIX_ROUTER_PROOFS.md
 .idea
 .DS_Store
 *.suo

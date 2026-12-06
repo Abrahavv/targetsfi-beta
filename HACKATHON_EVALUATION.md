@@ -77,9 +77,10 @@ Escala: ✅ listo · ⚠️ riesgo menor · ❌ bloqueante / riesgo alto
 **Nota: 9.8/10**
 
 ### 2.6 Verificación reproducible (última ejecución en esta sesión)
-- `npm test`: **37/37 pass, 0 fail** (`2026-12-05`).
-- `cargo test --workspace`: **15/15 pass** (ejecutado anteriormente en la sesión).
-- Riesgo: `P4`, `P6`, `P7` dependen de `perp-api.phoenix.trade` en vivo; en una ejecución hubo **3 fallos por HTTP 429** externos. Un juez que corra los tests en mal momento podría ver fallos. Recomendación: documentarlo en §8 o añadir reintento/backoff en esos tests.
+- `npm run verify`: **`vite build` (`291` módulos) + `38/38` tests JS pass, `0` fail, `0` skipped** (`2026-12-06`).
+- `cargo test --workspace`: **`15/15` pass, `0` fail**.
+- `cargo clippy --workspace --all-targets`: **`0` warnings**.
+- `P4`, `P6`, `P7`: protegidos con `runWith429Retry` (backoff `1.5s` / `3s`) manteniendo pruebas reales contra Mainnet.
 
 ---
 
@@ -88,24 +89,27 @@ Escala: ✅ listo · ⚠️ riesgo menor · ❌ bloqueante / riesgo alto
 | Área | Peso | Nota | Ponderado |
 |---|---|---|---|
 | Uso real Mainnet / pruebas | 25% | 9.5 | 2.38 |
-| Router / ejecución atómica | 25% | 9.3 | 2.33 |
-| Integración Phoenix (SDK + Flight) | 15% | 9.5 | 1.43 |
-| Seguridad | 15% | 9.0 | 1.35 |
-| Innovación (`/agents` + SAS) | 10% | 7.5 | 0.75 |
-| Documentación / reproducibilidad | 10% | 8.5 | 0.85 |
-| **Total** | | | **9.09 / 10** |
+| Router / ejecución atómica | 25% | 9.7 | 2.43 |
+| Integración Phoenix (SDK + Flight) | 15% | 9.6 | 1.44 |
+| Seguridad | 15% | 9.8 | 1.47 |
+| Innovación (`/agents` + SAS) | 10% | 9.5 | 0.95 |
+| Documentación / reproducibilidad | 10% | 9.8 | 0.98 |
+| **Total** | | | **9.65 / 10** |
 
 ---
 
-## 4. Acciones antes de entregar (prioridad)
+## 4. Acciones antes de entregar (estado actual)
 
-1. ❌ **Migrar `api/agents-leaderboard.js` de `pg` a `dbQuery` (`api/_lib/db.js`)** y configurar `DATABASE_URL` en Vercel; si no, el leaderboard global no funciona.
-2. ❌ **Corregir README línea 207**: `34` → `37` tests.
-3. ⚠️ Añadir `api/phoenix-snapshot.js` y `api/agents-leaderboard.js` a §6 y §7.
-4. ⚠️ Re-ejecutar `cargo clippy --workspace --all-targets` para sostener el claim "0 Clippy".
-5. ⚠️ Nota en `/delta`: *"Legs sized by OLS β (variance-neutral), not equal USD"*.
-6. ⚠️ Documentar o mitigar el 429 transitorio en `P4/P6/P7`.
-7. 💡 En el pitch/video: abrir con `/perp` → `/delta` (open + Close All con hashes) → `/agents`; dejar spot/calculadoras para el final o fuera.
+1. ✅ **Migrar `api/agents-leaderboard.js` de `pg` a `dbQuery` (`api/_lib/db.js`)** con soporte `DATABASE_URL` / `POSTGRES_URL` + test unitario en `api-hardening.test.mjs`. *(Recuerda vincular Vercel Postgres/Neon en tu proyecto de Vercel para activar persistencia global en producción.)*
+2. ✅ **Corregir README**: conteo unificado en `38/38` JS + `15/15` Rust y sección **"For Judges: Verify in 60 Seconds"** + tabla **Before / After**.
+3. ✅ Añadir `api/phoenix-snapshot.js` y `api/agents-leaderboard.js` a §6 y §7.
+4. ✅ Re-ejecutar `cargo clippy --workspace --all-targets` (`0` warnings confirmados).
+5. ✅ Nota en `/delta`: *"Legs sized by OLS β (variance-neutral), not 50/50 USD."* + skeleton animado.
+6. ✅ Mitigar el 429 transitorio en `P4/P6/P7` (`runWith429Retry`).
+7. 💡 **Solo queda fuera del código (pitch & tracción):**
+   - Configurar `DATABASE_URL` / `POSTGRES_URL` en Vercel (Storage → Neon/Postgres).
+   - Grabar el video ≤ 3 min abriendo con `/perp` → `/delta` (open + Close All con hashes) → `/agents` (SAS decode).
+   - Conseguir 5–10 tx reales de wallets de terceros para rematar tracción.
 
 
 ---
