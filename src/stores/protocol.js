@@ -14,6 +14,7 @@ import {
   isValidSolanaAddress,
   connectWallet as connectSolanaProvider,
   disconnectWallet as disconnectSolanaProvider,
+  subscribeWalletAccountChanges,
 } from '../core/domain/SolanaWalletService.js';
 import { apiFetch } from '../core/api/sessionGuard.js';
 
@@ -150,6 +151,8 @@ export const useProtocolStore = defineStore('protocol', () => {
   const loadingAgents = ref(false);
   const lastError = ref('');
 
+  let stopWalletEvents = null
+
   async function connectExtensionWallet(providerId = 'auto') {
     lastError.value = '';
     try {
@@ -159,6 +162,24 @@ export const useProtocolStore = defineStore('protocol', () => {
       walletMode.value = 'connected';
       saveWalletPublicOnly(conn.publicKey);
       saveWalletProvider(conn.providerId);
+      if (stopWalletEvents) {
+        stopWalletEvents();
+        stopWalletEvents = null;
+      }
+      stopWalletEvents = subscribeWalletAccountChanges(conn.providerId, {
+        onAccountChange(nextPk) {
+          if (nextPk && nextPk !== walletAddress.value) {
+            walletAddress.value = nextPk;
+            saveWalletPublicOnly(nextPk);
+            refreshWalletBalances().catch(() => {});
+          }
+        },
+        onDisconnect() {
+          if (walletMode.value === 'connected') {
+            disconnectWallet();
+          }
+        },
+      });
       await refreshWalletBalances();
       return true;
     } catch (err) {
@@ -189,6 +210,10 @@ export const useProtocolStore = defineStore('protocol', () => {
   }
 
   async function disconnectWallet() {
+    if (stopWalletEvents) {
+      stopWalletEvents();
+      stopWalletEvents = null;
+    }
     if (walletMode.value === 'connected') {
       await disconnectSolanaProvider(walletProvider.value || 'auto');
     }

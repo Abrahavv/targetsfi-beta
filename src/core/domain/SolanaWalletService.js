@@ -132,6 +132,22 @@ function resolveProviderHandle(providerId) {
   return null
 }
 
+function sanitizeWalletIcon(icon) {
+  if (typeof icon !== 'string') return ''
+  const s = icon.trim()
+  return s.startsWith('data:image/') || s.startsWith('https://') ? s : ''
+}
+
+function findStandardIconByName(name) {
+  const norm = String(name || '').toLowerCase()
+  for (const std of standardWallets.values()) {
+    if (std?.name?.toLowerCase() === norm && std.icon) {
+      return sanitizeWalletIcon(std.icon)
+    }
+  }
+  return ''
+}
+
 export function detectSolanaWallets() {
   if (typeof window === 'undefined') return [];
   ensureWalletStandardDiscovery()
@@ -146,15 +162,68 @@ export function detectSolanaWallets() {
   for (const c of candidates) {
     if (c.id === 'solana' && found.length > 0) continue;
     if (resolveProviderHandle(c.id)) {
-      found.push({ id: c.id, name: c.name, ready: true });
+      found.push({ id: c.id, name: c.name, ready: true, icon: findStandardIconByName(c.name) });
     }
   }
   for (const [id, std] of standardWallets.entries()) {
     const norm = std.name.toLowerCase()
     if (found.some((f) => f.name.toLowerCase() === norm)) continue
-    found.push({ id, name: std.name, ready: true, standard: true })
+    found.push({ id, name: std.name, ready: true, standard: true, icon: sanitizeWalletIcon(std.icon) })
   }
   return found;
+}
+
+export function subscribeWalletAccountChanges(providerId, { onAccountChange, onDisconnect } = {}) {
+  if (typeof window === 'undefined') return () => {}
+  const handle = resolveProviderHandle(providerId)
+  if (!handle) return () => {}
+
+  // Wallet Standard standard:events listener
+  if (handle._isStandard) {
+    const eventsFeat = handle._std?.features?.['standard:events']
+    if (typeof eventsFeat?.on === 'function') {
+      try {
+        const off = eventsFeat.on('change', ({ accounts } = {}) => {
+          if (!Array.isArray(accounts)) return
+          if (accounts.length === 0) {
+            onDisconnect?.()
+          } else {
+            const acc = accounts[0]
+            const pk = acc?.publicKey instanceof Uint8Array ? bytesToBase58(acc.publicKey) : String(acc?.address || '')
+            if (isValidSolanaAddress(pk)) onAccountChange?.(pk)
+          }
+        })
+        return typeof off === 'function' ? off : () => {}
+      } catch {
+        return () => {}
+      }
+    }
+    return () => {}
+  }
+
+  // Legacy injected provider listeners (Phantom / Solflare / Backpack)
+  const cleanups = []
+  if (typeof handle.on === 'function') {
+    const handleAcc = (pkObj) => {
+      const pk = typeof pkObj === 'string' ? pkObj : pkObj?.toBase58?.() || ''
+      if (isValidSolanaAddress(pk)) onAccountChange?.(pk)
+      else onDisconnect?.()
+    }
+    const handleDisc = () => onDisconnect?.()
+    try {
+      handle.on('accountChanged', handleAcc)
+      handle.on('disconnect', handleDisc)
+      cleanups.push(() => {
+        try {
+          handle.off?.('accountChanged', handleAcc)
+          handle.off?.('disconnect', handleDisc)
+          handle.removeListener?.('accountChanged', handleAcc)
+          handle.removeListener?.('disconnect', handleDisc)
+        } catch {}
+      })
+    } catch {}
+  }
+  return () => cleanups.forEach((fn) => fn())
 }
 
 export async function connectWallet(providerId = 'auto') {

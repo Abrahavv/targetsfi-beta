@@ -83,8 +83,15 @@
           class="w-full px-3.5 py-3 rounded-xl bg-[#090B0F] hover:bg-white/[0.06] border border-white/[0.08] hover:border-white/[0.2] flex items-center justify-between transition-all disabled:opacity-50 group"
         >
           <div class="flex items-center gap-3">
-            <!-- Solflare Icon -->
-            <div v-if="w.id === 'solflare'" class="w-8 h-8 rounded-lg bg-[#FC7227]/15 border border-[#FC7227]/35 flex items-center justify-center shrink-0">
+            <!-- Official Wallet Standard Icon -->
+            <img
+              v-if="w.icon"
+              :src="w.icon"
+              :alt="w.name"
+              class="w-8 h-8 rounded-lg object-contain bg-white/[0.04] p-1 border border-white/[0.1] shrink-0"
+            />
+            <!-- Solflare Fallback Icon -->
+            <div v-else-if="w.id === 'solflare'" class="w-8 h-8 rounded-lg bg-[#FC7227]/15 border border-[#FC7227]/35 flex items-center justify-center shrink-0">
               <svg class="w-5 h-5" viewBox="0 0 32 32" fill="none">
                 <path d="M16 4L26.5 11.5L16 28L5.5 11.5L16 4Z" fill="#FC7227" />
                 <path d="M16 9L21.5 13L16 22L10.5 13L16 9Z" fill="#FFF3E8" />
@@ -181,6 +188,7 @@ const orderedWallets = computed(() => {
       connectId: hit?.id || pw.id,
       name: pw.name,
       url: pw.url,
+      icon: hit?.icon || '',
       detected: Boolean(hit),
     }
   })
@@ -193,6 +201,7 @@ const orderedWallets = computed(() => {
         connectId: extra.id,
         name: extra.name,
         url: '',
+        icon: extra.icon || '',
         detected: true,
       })
     }
