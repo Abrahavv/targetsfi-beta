@@ -379,11 +379,12 @@ export async function signWalletTransactionOnly(
   providerId = 'auto',
   securityPolicy = null,
 ) {
+  if (!securityPolicy || !securityPolicy.expectedFeePayer) {
+    throw new Error('Security gate: securityPolicy with expectedFeePayer is required');
+  }
+  assertTransactionSafety(transaction, securityPolicy);
   if (typeof window === 'undefined') {
     throw new Error('Transaction signing requires a browser with a Solana wallet');
-  }
-  if (securityPolicy) {
-    assertTransactionSafety(transaction, securityPolicy);
   }
   const handle = resolveAnyHandle(providerId);
   if (!handle || typeof handle.signTransaction !== 'function') {
@@ -392,6 +393,42 @@ export async function signWalletTransactionOnly(
   const signed = await handle.signTransaction(transaction);
   const raw = await signed.serialize();
   return raw instanceof Uint8Array ? raw : new Uint8Array(raw);
+}
+
+async function confirmSignatureOnChain(connection, signature, { raw = null, lastValidBlockHeight = null } = {}) {
+  const maxHeight = lastValidBlockHeight !== null && lastValidBlockHeight !== undefined
+    ? Number(lastValidBlockHeight)
+    : null;
+
+  // Bounded HTTP status polling (+ idempotent rebroadcast when raw bytes are available)
+  for (let attempt = 0; attempt < 35; attempt++) {
+    const statusRes = await connection
+      .getSignatureStatuses([signature], { searchTransactionHistory: false })
+      .catch(() => null);
+    const st = statusRes?.value?.[0];
+    if (st?.err) {
+      throw new Error(`On-chain tx failed: ${JSON.stringify(st.err, (_, v) => (typeof v === 'bigint' ? v.toString() : v))}`);
+    }
+    if (st && (st.confirmationStatus === 'confirmed' || st.confirmationStatus === 'finalized')) {
+      return signature;
+    }
+
+    if (maxHeight !== null) {
+      const curHeight = await connection.getBlockHeight('confirmed').catch(() => null);
+      if (curHeight !== null && Number(curHeight) > maxHeight) {
+        throw new Error(`Signature ${signature} has expired: block height exceeded.`);
+      }
+    }
+
+    await new Promise((r) => setTimeout(r, 1800));
+    if (raw) {
+      connection
+        .sendRawTransaction(raw, { skipPreflight: true, maxRetries: 0 })
+        .catch(() => {});
+    }
+  }
+
+  throw new Error(`Signature ${signature} confirmation timed out. Check Solscan before retrying.`);
 }
 
 /**
@@ -403,12 +440,12 @@ export async function signAndSendMainnetTransaction(
   providerId = 'auto',
   lifetime = null,
 ) {
+  if (!lifetime?.securityPolicy || !lifetime.securityPolicy.expectedFeePayer) {
+    throw new Error('Security gate: securityPolicy with expectedFeePayer is required');
+  }
+  assertTransactionSafety(transaction, lifetime.securityPolicy);
   if (typeof window === 'undefined') {
     throw new Error('Transaction signing requires a browser with a Solana wallet');
-  }
-
-  if (lifetime?.securityPolicy) {
-    assertTransactionSafety(transaction, lifetime.securityPolicy);
   }
 
   const handle = resolveAnyHandle(providerId);
@@ -425,38 +462,10 @@ export async function signAndSendMainnetTransaction(
       preflightCommitment: 'confirmed',
       maxRetries: 0,
     });
-
-    const maxHeight = lifetime?.lastValidBlockHeight !== undefined
-      ? Number(lifetime.lastValidBlockHeight)
-      : null;
-
-    // Bounded rebroadcast + HTTP status polling (avoids dropped packets and WS stalls on Mainnet)
-    for (let attempt = 0; attempt < 35; attempt++) {
-      const statusRes = await connection
-        .getSignatureStatuses([signature], { searchTransactionHistory: false })
-        .catch(() => null);
-      const st = statusRes?.value?.[0];
-      if (st?.err) {
-        throw new Error(`On-chain tx failed: ${JSON.stringify(st.err, (_, v) => (typeof v === 'bigint' ? v.toString() : v))}`);
-      }
-      if (st && (st.confirmationStatus === 'confirmed' || st.confirmationStatus === 'finalized')) {
-        return signature;
-      }
-
-      if (maxHeight !== null) {
-        const curHeight = await connection.getBlockHeight('confirmed').catch(() => null);
-        if (curHeight !== null && Number(curHeight) > maxHeight) {
-          throw new Error(`Signature ${signature} has expired: block height exceeded.`);
-        }
-      }
-
-      await new Promise((r) => setTimeout(r, 1800));
-      connection
-        .sendRawTransaction(raw, { skipPreflight: true, maxRetries: 0 })
-        .catch(() => {});
-    }
-
-    throw new Error(`Signature ${signature} confirmation timed out. Check Solscan before retrying.`);
+    return confirmSignatureOnChain(connection, signature, {
+      raw,
+      lastValidBlockHeight: lifetime?.lastValidBlockHeight,
+    });
   }
 
   if (typeof handle.signAndSendTransaction === 'function') {
@@ -464,7 +473,10 @@ export async function signAndSendMainnetTransaction(
     const res = await handle.signAndSendTransaction(transaction, targetChain);
     const signature = typeof res === 'string' ? res : res?.signature;
     if (!signature) throw new Error('Wallet did not return a transaction signature');
-    return signature;
+    return confirmSignatureOnChain(connection, signature, {
+      raw: null,
+      lastValidBlockHeight: lifetime?.lastValidBlockHeight,
+    });
   }
 
   throw new Error('Connected wallet does not support transaction signing');

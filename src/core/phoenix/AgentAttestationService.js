@@ -48,11 +48,11 @@ const SAS_EVENT_AUTH_PK = new PublicKey(SAS_EVENT_AUTHORITY);
 const SYSTEM_PK = new PublicKey('11111111111111111111111111111111');
 
 export const TIER_LABELS = [
-  'C · High Risk',
-  'B · Watchlist',
-  'A · Solid',
-  'AA · Verified',
-  'AAA · Institutional',
+  'Tier C · High Risk / Non-Viable',
+  'Tier B · Developing',
+  'Tier A · Consistent',
+  'Tier A · Consistent',
+  'Tier S · Elite / Institutional',
 ];
 
 export function tierCodeFromScore(score) {

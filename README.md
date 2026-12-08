@@ -11,11 +11,11 @@
 | **Source** | https://github.com/Abrahavv/targetsfi-beta |
 | **License** | Apache-2.0 |
 
-> ### `Mainnet-live on Phoenix CLOB · Rust WASM (<1ms) · 15/15 Rust tests + 38/38 JS/Fuzz/Concurrency/SAS tests passing · 0 Clippy & 0 Build warnings`
+> ### `Mainnet-live on Phoenix CLOB · Rust WASM (<1ms) · 15/15 Rust tests + 40/40 JS/Fuzz/Concurrency/SAS tests passing · 0 Clippy & 0 Build warnings`
 >
 > TargetsFi is **100% native on Phoenix Trade Perps (`@ellipsis-labs/rise` + Phoenix Flight Builder)** and **Solana Attestation Service (`SAS`)**: zero custom smart contracts and zero protocol custody. Every transaction is compiled client-side, verified against a fail-closed **Program ID Allowlist Gate** (`assertTransactionSafety`), simulated via **Zero-Trust Helius RPC (`/api/rpc`)** protected by strict same-origin + `HttpOnly` HMAC session cookies (`POST /api/session`) + 1,000-user singleflight coalescing, and signed directly by the user's wallet (`Solflare`, `Phantom`, `Backpack`, or Wallet Standard).
 >
-> The quantitative risk engine (`crates/targetsfi-quant` + `crates/targetsfi-wasm`) runs locally in the browser in **WebAssembly (`<1ms`)** with **15 passing / 0 failing** unit tests and **0 `cargo clippy` warnings**. The JavaScript/Solana verification suite (`npm run verify`) runs **38 passing / 0 failing** tests — including **1,000+ fuzzed adversarial transactions/inputs**, a **1,000-concurrent-user singleflight proof** (`<500ms`, `1` upstream RPC call), **live Solana Attestation Service (`I-9`) PDA simulation & security tests**, and an automated **post-build bundle secret scanner** guaranteeing zero leaked RPC or API keys in `dist/assets/*.js`.
+> The quantitative risk engine (`crates/targetsfi-quant` + `crates/targetsfi-wasm`) runs locally in the browser in **WebAssembly (`<1ms`)** with **15 passing / 0 failing** unit tests and **0 `cargo clippy` warnings**. The JavaScript/Solana verification suite (`npm run verify`) runs **40 passing / 0 failing** tests — including **1,000+ fuzzed adversarial transactions/inputs**, a **1,000-concurrent-user singleflight proof** (`<500ms`, `1` upstream RPC call), **live Solana Attestation Service (`I-9`) PDA simulation & Ed25519 backend verification tests**, and an automated **post-build bundle secret scanner** guaranteeing zero leaked RPC or API keys in `dist/assets/*.js`.
 >
 > **Honest Mainnet vs. Devnet boundary:** `/perp`, `/portfolio` (including Ghost Mode), `/delta`, `/liquidity-heatmap`, `/trading-journal`, `/targets-spot`, `/stonks`, and all 5 Rust WASM calculators operate on **live Solana Mainnet data and real transactions**. In `/agents` (**Phoenix Agent Auditor & SAS Registry**), on-chain wallet scoring reads **live Solana Mainnet Phoenix fills**, while composable **Attestation PDAs** anchor into Solana Foundation's official **Solana Attestation Service (`22zoJMtdu4tQc2PzL74ZUT7FrwgB1Udec8DdW4yw4BdG`)** on **Solana Devnet** alongside instant **0-gas Ed25519 signed proofs**.
 
@@ -27,7 +27,7 @@
 - **Mainnet Proof 1 (`/perp` 1-Tx Entry + OCO TP/SL):** [`5Uz5VqQA…EAQTCew`](https://solscan.io/tx/5Uz5VqQAqBwkFmarphARyqDGZKxffXu9qaGznqa84kut4QQFRAf8KdXS7QxdwpWg7weKrhMsoAMPSz5u8EAQTCew)
 - **Mainnet Proof 2 (`/delta` 1-Tx Dual-Leg Open + Atomic Close All):** [`31TfSXD8…V3crx`](https://solscan.io/tx/31TfSXD8mbYh8nWkrGe6oVkCU2GxnAwEGzSDcvSgGgFfJfPpikUNLkDwiPVeXksKh33BSxhMNdLZD7L1XCyV3crx) · [`2n5D1X21…4TUX9`](https://solscan.io/tx/2n5D1X21Xb2PUn8admCHfDtTPSmXNvKQwL3V5HBbbYraeKGcxTp4wmdegPMzzEbk2vcH3uThkveFtrtVuji4TUX9)
 - **Devnet Proof 3 (`/agents` Official Solana Attestation Service PDA):** [`B6S8tHKg…LH9T`](https://solscan.io/account/B6S8tHKg7Zk2WqYCP79YNRkAS7GDRETCJCM49AXcLH9T?cluster=devnet)
-- **Local Verification:** `npm run verify` (`vite build` + `38/38` JS/Solana tests) · `cargo test --workspace` (`15/15`) · `cargo clippy --workspace --all-targets` (`0` warnings)
+- **Local Verification:** `npm run verify` (`vite build` + `40/40` JS/Solana tests) · `cargo test --workspace` (`15/15`) · `cargo clippy --workspace --all-targets` (`0` warnings)
 
 ### Before vs. After (Phoenix Native UI vs. TargetsFi Router)
 
@@ -51,7 +51,7 @@
 2. **`/delta` — Atomic Dual-Leg Stat-Arb (Solana Mainnet):** 1-tx beta-neutral pair execution (`OLS Beta`, `OU Half-Life`, `Hurst < 0.50`, net-of-cost edge gate), `$1.00+` micro-margin sizing, 1-click `Close All Atomically` (`ReduceOnly`), and real-time `uPnL + Funding Accrued = Net PnL`.
 3. **`/agents` — Phoenix Agent Auditor & Official SAS Registry (Mainnet Read + Solana Devnet SAS):**
    - **Protocol & Network:** Composable on-chain attestations on **Solana Devnet** using Solana Foundation's official **Solana Attestation Service (`SAS`)** (`22zoJMtdu4tQc2PzL74ZUT7FrwgB1Udec8DdW4yw4BdG`).
-   - **Deterministic Logic:** Reads live **Solana Mainnet** Phoenix CLOB fills & subaccount state → computes deterministic **Rust WASM Trust Score (`0–100`)** across 5 pillars (Profit Factor `25`, Win Rate `20`, Drawdown `25`, Margin Health `15`, Track Record `15`) → hashes metrics with **SHA-256** → serializes Borsh payload → executes atomic **Devnet `CreateCredential + CreateSchema + CreateAttestation / RefreshAttestation`** → decodes & verifies the **Attestation PDA** on-chain (plus 0-gas **Ed25519** signed proof option).
+   - **Deterministic Logic:** Reads live **Solana Mainnet** Phoenix CLOB fills & subaccount state → computes Rust WASM journal metrics (Profit Factor, Max Drawdown) & deterministic 5-pillar **Trust Score (`0–100`)** (Profit Factor `25`, Win Rate `20`, Drawdown `25`, Margin Health `15`, Track Record `15`) → hashes metrics with **SHA-256** → serializes Borsh payload → executes atomic **Devnet `CreateCredential + CreateSchema + CreateAttestation / RefreshAttestation`** → decodes & verifies the **Attestation PDA** on-chain (plus 0-gas **Ed25519** signed proof option, verified server-side by `/api/agents-leaderboard`).
    - **Agent Trust Tiers:**
      - **Tier S — Elite / Institutional (`85–100`):** Very high risk-adjusted return, strict drawdown control, and consistency across market regimes.
      - **Tier A — Consistent (`60–84`):** Profitable, disciplined long-term strategy with moderate volatility or regime sensitivity.
@@ -202,7 +202,7 @@ targetsfi-beta/
 ├── tests/
 │   ├── agent-attestation.test.mjs  # I-9 Official SAS PDA derivation, Borsh round-trip & live Devnet sim
 │   ├── api-hardening.test.mjs      # Strict origin, HMAC session, rate-limit, batch SQL & 1,000-user singleflight proof
-│   ├── router-properties.test.mjs  # P1–P9 property-based fuzz, $1 micro-margin & atomic Close All tests (1,000+ trials)
+│   ├── router-properties.test.mjs  # P1–P10 property-based fuzz, $1 micro-margin, atomic Close All & fail-closed tests (1,000+ trials)
 │   ├── summit-invariants.test.mjs  # /api/rpc allowlist, 365d window bounds, webhook & dist/ anti-leak scan
 │   └── targetsfi.test.mjs          # Core router, proxy, and service integration tests
 └── public/llms.txt             # Machine-readable protocol specification for LLM agents
@@ -223,7 +223,7 @@ cp .env.example .env
 cargo test --workspace
 cargo clippy --workspace --all-targets
 
-# 4. Run full production build (0 warnings) + 38 JS/Solana property, concurrency, SAS PDA & zero-secret tests
+# 4. Run full production build (0 warnings) + 40 JS/Solana property, concurrency, SAS PDA & zero-secret tests
 npm run verify
 
 # 5. Start local dev server (proxies /api/rpc to Helius server-side)

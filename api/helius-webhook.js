@@ -192,7 +192,14 @@ export default async function handler(req, res) {
     return res.status(413).json({ error: 'Webhook payload too large' });
   }
 
-  const events = req.body;
+  let events = req.body;
+  if (typeof events === 'string') {
+    try {
+      events = JSON.parse(events);
+    } catch {
+      return res.status(400).json({ error: 'Invalid JSON webhook payload' });
+    }
+  }
   if (!Array.isArray(events) || events.length > 100) {
     return res.status(400).json({ error: 'Invalid webhook payload' });
   }

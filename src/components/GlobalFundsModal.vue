@@ -269,6 +269,11 @@ async function registerFlightBuilder() {
     const sim = await simulatePhoenixTx(built.transaction, activeRpc)
     if (!sim.ok) throw new Error(sim.reason || 'Flight Builder registration simulation failed')
     const sendConn = activeRpc === MAINNET_RPC_URL ? mainnetConn : new Connection(activeRpc, 'confirmed')
+    try {
+      const fresh = await sendConn.getLatestBlockhash('confirmed')
+      built.transaction.message.recentBlockhash = fresh.blockhash
+      built.lastValidBlockHeight = fresh.lastValidBlockHeight
+    } catch {}
     const sig = await signAndSendMainnetTransaction(
       built.transaction,
       sendConn,
@@ -351,6 +356,11 @@ async function submitFundsTx() {
     }
 
     const sendConn = activeRpc === MAINNET_RPC_URL ? mainnetConn : new Connection(activeRpc, 'confirmed')
+    try {
+      const fresh = await sendConn.getLatestBlockhash('confirmed')
+      built.transaction.message.recentBlockhash = fresh.blockhash
+      built.lastValidBlockHeight = fresh.lastValidBlockHeight
+    } catch {}
     const sig = await signAndSendMainnetTransaction(
       built.transaction,
       sendConn,

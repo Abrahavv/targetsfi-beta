@@ -111,25 +111,31 @@ function analyzeHeliusTransactions(wallet, txs) {
   };
 }
 
-async function rpcCall(url, method, params, signal) {
-  const res = await fetch(url, {
-    method: 'POST',
-    signal,
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
-  });
-  if (!res.ok) throw new Error(`RPC HTTP ${res.status}`);
-  const data = await res.json();
-  if (data?.error) throw new Error('RPC error');
-  return data.result;
+async function rpcCall(url, method, params, timeoutMs = 4_500) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      signal: controller.signal,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+    });
+    if (!res.ok) throw new Error(`RPC HTTP ${res.status}`);
+    const data = await res.json();
+    if (data?.error) throw new Error('RPC error');
+    return data.result;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
-async function rpcCallWithFailover(primaryUrl, method, params, signal) {
+async function rpcCallWithFailover(primaryUrl, method, params) {
   try {
-    return await rpcCall(primaryUrl, method, params, signal);
+    return await rpcCall(primaryUrl, method, params, 4_500);
   } catch {
     if (primaryUrl === PUBLIC_FALLBACK_RPC) throw new Error('RPC unavailable');
-    return rpcCall(PUBLIC_FALLBACK_RPC, method, params, signal);
+    return rpcCall(PUBLIC_FALLBACK_RPC, method, params, 4_500);
   }
 }
 
@@ -166,26 +172,25 @@ export default async function handler(req, res) {
       ttlMs: 30_000,
       staleMs: 120_000,
       fetcher: async () => {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 7500);
-        try {
-          const rpcUrl = heliusKey
-            ? `https://mainnet.helius-rpc.com/?api-key=${encodeURIComponent(heliusKey)}`
-            : PUBLIC_FALLBACK_RPC;
+        const rpcUrl = heliusKey
+          ? `https://mainnet.helius-rpc.com/?api-key=${encodeURIComponent(heliusKey)}`
+          : PUBLIC_FALLBACK_RPC;
 
-          const balRes = await rpcCallWithFailover(
-            rpcUrl,
-            'getBalance',
-            [wallet, { commitment: 'confirmed' }],
-            controller.signal
-          );
-          const solBalance = Number(balRes?.value ?? 0) / LAMPORTS_PER_SOL;
-          const slot = balRes?.context?.slot ?? null;
+        const balRes = await rpcCallWithFailover(
+          rpcUrl,
+          'getBalance',
+          [wallet, { commitment: 'confirmed' }]
+        );
+        const solBalance = Number(balRes?.value ?? 0) / LAMPORTS_PER_SOL;
+        const slot = balRes?.context?.slot ?? null;
 
-          if (heliusKey) {
+        if (heliusKey) {
+          const heliusCtrl = new AbortController();
+          const heliusTimer = setTimeout(() => heliusCtrl.abort(), 5_500);
+          try {
             const txRes = await fetch(
               `https://api.helius.xyz/v0/addresses/${encodeURIComponent(wallet)}/transactions?api-key=${encodeURIComponent(heliusKey)}&limit=50`,
-              { headers: { Accept: 'application/json' }, signal: controller.signal }
+              { headers: { Accept: 'application/json' }, signal: heliusCtrl.signal }
             );
             if (txRes.ok) {
               const txs = await txRes.json();
@@ -202,14 +207,18 @@ export default async function handler(req, res) {
                 };
               }
             }
+          } catch {
+            // Fall through to standard RPC lite audit
+          } finally {
+            clearTimeout(heliusTimer);
           }
+        }
 
-          const sigs = await rpcCallWithFailover(
-            rpcUrl,
-            'getSignaturesForAddress',
-            [wallet, { limit: 40, commitment: 'confirmed' }],
-            controller.signal
-          );
+        const sigs = await rpcCallWithFailover(
+          rpcUrl,
+          'getSignaturesForAddress',
+          [wallet, { limit: 40, commitment: 'confirmed' }]
+        );
           const list = Array.isArray(sigs) ? sigs : [];
           const okCount = list.filter((s) => !s.err).length;
           const successRate = list.length > 0 ? (okCount / list.length) * 100 : 0;
@@ -236,9 +245,6 @@ export default async function handler(req, res) {
             note: 'On-chain Solana RPC audit active. Configure HELIUS_API_KEY in Vercel for full swap decoding and USDC PnL.',
             asOfTsMs: Date.now(),
           };
-        } finally {
-          clearTimeout(timer);
-        }
       },
     });
 

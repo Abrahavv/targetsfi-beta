@@ -674,8 +674,8 @@ import { useRoute, useRouter } from 'vue-router'
 import { Connection } from '@solana/web3.js'
 import Chart from 'chart.js/auto'
 import { useProtocolStore } from '../stores/protocol.js'
-import { isValidSolanaAddress, signAndSendDevnetTransaction } from '../core/domain/SolanaWalletService.js'
-import { fetchPhoenixPortfolioDashboard, fetchPhoenixPortfolioSeries } from '../core/phoenix/PhoenixPairEngine.js'
+import { isValidSolanaAddress, signAndSendMainnetTransaction } from '../core/domain/SolanaWalletService.js'
+import { buildAtomicCloseAllTx, fetchPhoenixPortfolioDashboard, fetchPhoenixPortfolioSeries } from '../core/phoenix/PhoenixPairEngine.js'
 import {
   MAINNET_RPC_URL,
   buildCancelSingleOrderTx,
@@ -873,21 +873,28 @@ function exposureSharePct(val) {
   return Math.min(100, (Math.abs(Number(val || 0)) / tot) * 100).toFixed(1)
 }
 
+let dashboardSeq = 0
+
 async function loadDashboard() {
+  const reqId = ++dashboardSeq
   const addr = activeWallet.value
   if (!addr) {
     dashboard.value = null
+    loading.value = false
     return
   }
   loading.value = true
   try {
-    dashboard.value = await fetchPhoenixPortfolioDashboard(addr, { range: selectedRange.value })
+    const res = await fetchPhoenixPortfolioDashboard(addr, { range: selectedRange.value })
+    if (reqId !== dashboardSeq) return
+    dashboard.value = res
     await nextTick()
     renderChart()
   } catch (err) {
+    if (reqId !== dashboardSeq) return
     statusMsg.value = { kind: 'error', text: err?.message || 'Error loading Phoenix portfolio' }
   } finally {
-    loading.value = false
+    if (reqId === dashboardSeq) loading.value = false
   }
 }
 
@@ -896,16 +903,19 @@ async function selectRange(tf) {
   const addr = activeWallet.value
   if (!addr) return
   if (dashboard.value?.wallet === addr) {
+    const reqId = ++dashboardSeq
     loading.value = true
     try {
       const series = await fetchPhoenixPortfolioSeries(addr, tf)
+      if (reqId !== dashboardSeq) return
       dashboard.value = { ...dashboard.value, range: tf, ...series }
       await nextTick()
       renderChart()
     } catch (err) {
+      if (reqId !== dashboardSeq) return
       statusMsg.value = { kind: 'error', text: err?.message || 'Error loading chart range' }
     } finally {
-      loading.value = false
+      if (reqId === dashboardSeq) loading.value = false
     }
     return
   }
@@ -942,7 +952,7 @@ async function sendProtectedPerpTx(built) {
   const sendConn = built.activeRpcUrl && built.activeRpcUrl !== MAINNET_RPC_URL
     ? new Connection(built.activeRpcUrl, 'confirmed')
     : mainnetConn
-  return signAndSendDevnetTransaction(built.transaction, sendConn, protocolStore.walletProvider || 'auto', {
+  return signAndSendMainnetTransaction(built.transaction, sendConn, protocolStore.walletProvider || 'auto', {
     ...built,
     securityPolicy: {
       expectedFeePayer: protocolStore.walletAddress,
@@ -967,10 +977,16 @@ async function closeSinglePosition(pos) {
       symbol: pos.symbol,
       side: pos.side,
       sizeUnits: pos.size,
+      markPriceUsd: Number(pos.markPrice || pos.entryPrice || 0),
       subaccountIndex: pos.subaccountIndex ?? 0,
     })
+    if (built.simulation && !built.simulation.ok) {
+      statusMsg.value = { kind: 'error', text: built.simulation.reason || 'Close position simulation failed' }
+      return
+    }
     const sig = await sendProtectedPerpTx(built)
-    statusMsg.value = { kind: 'ok', text: `Position ${pos.symbol} closed`, url: `https://solscan.io/tx/${sig}` }
+    const condTxt = built.conditionalCancelledCount > 0 ? ` (+${built.conditionalCancelledCount} cond cancelled)` : ''
+    statusMsg.value = { kind: 'ok', text: `Position ${pos.symbol} closed${condTxt}`, url: `https://solscan.io/tx/${sig}` }
     await Promise.all([loadDashboard(), protocolStore.refreshPhoenixFunds()])
   } catch (err) {
     statusMsg.value = { kind: 'error', text: err?.message || 'Error closing position' }
@@ -987,23 +1003,26 @@ async function closeAllPositions() {
   }
   busy.value = true
   statusMsg.value = null
-  let closed = 0
   try {
-    for (const pos of filteredPositions.value) {
-      const built = await buildSingleReduceOnlyCloseTx({
-        authority: protocolStore.walletAddress,
-        symbol: pos.symbol,
-        side: pos.side,
-        sizeUnits: pos.size,
-        subaccountIndex: pos.subaccountIndex ?? 0,
-      })
-      await sendProtectedPerpTx(built)
-      closed += 1
+    const built = await buildAtomicCloseAllTx({
+      authority: protocolStore.walletAddress,
+      positions: filteredPositions.value,
+      connection: mainnetConn,
+    })
+    if (built.simulation && !built.simulation.ok) {
+      statusMsg.value = { kind: 'error', text: built.simulation.reason || 'Atomic Close All simulation failed' }
+      return
     }
-    statusMsg.value = { kind: 'ok', text: `Closed ${closed} position(s)` }
+    const sig = await sendProtectedPerpTx(built)
+    const condTxt = built.conditionalCancelledCount > 0 ? ` (+${built.conditionalCancelledCount} cond)` : ''
+    statusMsg.value = {
+      kind: 'ok',
+      text: `Closed ${built.closedCount} position(s) atomically${condTxt}`,
+      url: `https://solscan.io/tx/${sig}`,
+    }
     await Promise.all([loadDashboard(), protocolStore.refreshPhoenixFunds()])
   } catch (err) {
-    statusMsg.value = { kind: 'error', text: `Closed ${closed} before error: ${err?.message || 'Tx failed'}` }
+    statusMsg.value = { kind: 'error', text: err?.message || 'Atomic Close All failed' }
   } finally {
     busy.value = false
   }

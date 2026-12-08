@@ -11,7 +11,7 @@
 - `/home` — Split 50/50 Obsidian Institutional Command Center with live `SOL-PERP` WebSocket L2 depth ladder, OBI gauge, 5m CVD, and symmetrical Bento module suite.
 - `/perp` — Single-asset perpetuals terminal: 1-Tx Atomic V0 Bracket (`ComputeBudget` + `ConditionalOrders` init + `FOK`/`Maker` Entry + native OCO `TP`/`SL`), Favorites ribbon, L2 VWAP impact walk, and Rust WASM Daily Loss Lock.
 - `/portfolio` — Live Phoenix Perps Portfolio: `Value` / `Cumulative PnL` / `Daily PnL` curves (`1D`–`All`), multi-subaccount Margin Health & Exposure Breakdown, active `TP`/`SL` orders, 1-click `ReduceOnly` close, and read-only **Ghost Mode** (`/portfolio?ghost=<WALLET>`).
-- `/delta` — Dual-leg statistical arbitrage (`SOL/ETH`, `BTC/GOLD`, `NVDA/QQQ`, `SPCX/TSLA`, `HYPE/SOL`) with OLS beta, Ornstein-Uhlenbeck half-life, Hurst filter (`H < 0.50`), fail-closed Net-of-Cost Edge Gate, and 1-click Delta Rebalance.
+- `/delta` — Dual-leg statistical arbitrage (`BTC/ETH`, `GOLD/SILVER`, `NVDA/QQQ`, `SPCX/TSLA`, `HYPE/SOL`) with OLS beta, Ornstein-Uhlenbeck half-life, Hurst filter (`H < 0.50`), fail-closed Net-of-Cost Edge Gate, and 1-click Delta Rebalance.
 - `/liquidity-heatmap` — Real-time L2 Bid/Ask liquidity density & walls with direct routing to `/perp` and `/delta`.
 - `/trading-journal` — Paginated V2 Phoenix CLOB fill sync (`nextCursor`), TWAP closed-trade aggregation, exact entry/exit VWAP reconstruction, and Rust WASM Profit Factor / Sharpe / Drawdown analytics (`/trading-journal?wallet=<WALLET>`).
 - `/agents` — Phoenix Agent Auditor & SAS Registry: live Mainnet Phoenix CLOB 0–100 Trust Score, SHA-256 digest, 0-gas Ed25519 signed proofs, and composable PDAs on Solana Foundation's official **Solana Attestation Service (`22zoJMtdu4tQc2PzL74ZUT7FrwgB1Udec8DdW4yw4BdG`)** on Solana Devnet.
@@ -24,6 +24,8 @@
 - `GET /api/solana-rpc?wallet=<PUBKEY>` — Read-only SOL, SPL Token, and Token-2022 balance auditor.
 - `GET /api/wallet-pnl?wallet=<PUBKEY>` — Read-only Solana & Phoenix Perps/Flight transaction auditor and `TFX Score` (`0-100`).
 - `POST /api/helius-webhook` — Constant-time `timingSafeEqual` authenticated indexer for Phoenix Perps (`EtrnLzgb...`), Flight (`F1ight...`), and Spot fills.
+- `GET /api/phoenix-snapshot` — Session-protected, singleflight-coalesced, 5-minute TTL cached proxy for Phoenix exchange metadata (`@ellipsis-labs/rise`).
+- `GET/POST /api/agents-leaderboard` — Verified Phoenix Agent leaderboard (`GET` public top-50; `POST` fail-closed requiring on-chain Devnet SAS PDA verification or Ed25519 signature verification before Postgres persistence).
 - `GET /api/v1/agent/market-delta/:symbol` (`targetsfi-api` Rust daemon) — Live L2 OBI, 1m/5m/session CVD, spread bps, and funding APR.
 - `POST /api/v1/agent/build-target-order` — Deterministic integer lot/tick target order planner via `targetsfi-quant`.
 - `GET /api/v1/agent/opportunities` — Multi-pair cointegration, Z-score, Hurst, and net-edge scanner.

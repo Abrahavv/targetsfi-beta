@@ -72,7 +72,7 @@ test('encodeSasAttestationData and decodeSasAttestationAccount preserve exact Bo
   assert.equal(decoded.schemaPda, pdas.schemaPda);
   assert.equal(decoded.trustScore, 91);
   assert.equal(decoded.tierCode, 4);
-  assert.equal(decoded.tier, 'AAA · Institutional');
+  assert.equal(decoded.tier, 'Tier S · Elite / Institutional');
   assert.equal(decoded.verifiedFills, 1737);
   assert.equal(decoded.realizedPnlMicro, -12345670000n);
   assert.equal(decoded.realizedPnlUsd, -12345.67);

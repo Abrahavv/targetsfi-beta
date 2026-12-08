@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { generateKeyPairSync, sign as cryptoSign } from 'node:crypto';
 import {
   isOriginAllowed,
   issueSessionCookie,
@@ -8,9 +9,11 @@ import {
   resetRateLimits,
 } from '../api/_lib/security.js';
 import rpcHandler, { resetRpcCache } from '../api/rpc.js';
+import solanaRpcHandler from '../api/solana-rpc.js';
 import { buildBatchBurnInsert, buildBatchFillInsert } from '../api/helius-webhook.js';
 import phoenixSnapHandler, { serializeWithBigInt } from '../api/phoenix-snapshot.js';
 import agentsLeaderboardHandler from '../api/agents-leaderboard.js';
+import { bytesToBase58 } from '../src/core/domain/SolanaWalletService.js';
 import { getExchangeSnap } from '../src/core/phoenix/PhoenixNativeService.js';
 
 function createMockRes() {
@@ -379,6 +382,130 @@ test('agents-leaderboard handler enforces method, origin/session guard, Base58 v
       resBadWallet,
     );
     assert.equal(resBadWallet.statusCode, 400);
+
+    // Unsigned body must be rejected fail-closed with 403
+    const resUnsigned = createMockRes();
+    await agentsLeaderboardHandler(
+      {
+        method: 'POST',
+        headers: { host: 'targetsfi.app', origin: 'https://targetsfi.app', cookie: cookiePair, 'user-agent': 'TestUA/1.0' },
+        body: {
+          wallet: 'G1ETRKzCnWB5Moa78Vph6pu5SZynbJQNW3a1y2xLegR',
+          trustScore: 99,
+          tier: 'Tier S · Elite / Institutional',
+        },
+      },
+      resUnsigned,
+    );
+    assert.equal(resUnsigned.statusCode, 403);
+
+    // Real Ed25519 signed proof must be accepted (200, verifiedMode === 'ed25519')
+    const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+    const spkiDer = publicKey.export({ format: 'der', type: 'spki' });
+    const rawPub32 = spkiDer.subarray(spkiDer.length - 32);
+    const auditorB58 = bytesToBase58(rawPub32);
+    const agentWallet = 'G1ETRKzCnWB5Moa78Vph6pu5SZynbJQNW3a1y2xLegR';
+    const signedMessage = `TFX-SAS-V1|wallet=${agentWallet}|score=91|hash=${'a'.repeat(64)}`;
+    const sigBytes = cryptoSign(null, Buffer.from(signedMessage, 'utf8'), privateKey);
+    const sigB58 = bytesToBase58(sigBytes);
+
+    const resSignedOk = createMockRes();
+    await agentsLeaderboardHandler(
+      {
+        method: 'POST',
+        headers: { host: 'targetsfi.app', origin: 'https://targetsfi.app', cookie: cookiePair, 'user-agent': 'TestUA/1.0' },
+        body: {
+          wallet: agentWallet,
+          trustScore: 91,
+          tier: 'Tier S · Elite / Institutional',
+          auditor: auditorB58,
+          signedMessage,
+          ed25519Signature: sigB58,
+        },
+      },
+      resSignedOk,
+    );
+    assert.equal(resSignedOk.statusCode, 200);
+    assert.equal(resSignedOk.body?.verifiedMode, 'ed25519');
+
+    // Tampered trustScore with same signature must fail closed (403)
+    const resTampered = createMockRes();
+    await agentsLeaderboardHandler(
+      {
+        method: 'POST',
+        headers: { host: 'targetsfi.app', origin: 'https://targetsfi.app', cookie: cookiePair, 'user-agent': 'TestUA/1.0' },
+        body: {
+          wallet: agentWallet,
+          trustScore: 100,
+          tier: 'Tier S · Elite / Institutional',
+          auditor: auditorB58,
+          signedMessage,
+          ed25519Signature: sigB58,
+        },
+      },
+      resTampered,
+    );
+    assert.equal(resTampered.statusCode, 403);
     resetRateLimits();
   });
+});
+
+test('solana-rpc handler uses a fresh AbortController on failover when primary Helius RPC aborts', async () => {
+  const origFetch = globalThis.fetch;
+  const origKey = process.env.HELIUS_API_KEY;
+  process.env.HELIUS_API_KEY = 'unit-test-helius-key';
+  let primaryCalls = 0;
+  let fallbackCalls = 0;
+
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    if (u.includes('helius-rpc.com')) {
+      primaryCalls += 1;
+      const err = new Error('Primary aborted');
+      err.name = 'AbortError';
+      throw err;
+    }
+    assert.equal(init?.signal?.aborted, false, 'Failover fetch must receive a fresh non-aborted signal');
+    fallbackCalls += 1;
+    const reqBody = JSON.parse(String(init?.body || '{}'));
+    if (reqBody.method === 'getBalance') {
+      return new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { context: { slot: 777 }, value: 2_500_000_000 } }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { value: [] } }), { status: 200 });
+  };
+
+  try {
+    await withProdEnv(async () => {
+      resetRateLimits();
+      const reqCookie = { headers: { host: 'targetsfi.app', origin: 'https://targetsfi.app', 'user-agent': 'TestUA/1.0' } };
+      const resCookie = createMockRes();
+      issueSessionCookie(reqCookie, resCookie);
+      const cookiePair = resCookie.getHeader('set-cookie').split(';')[0];
+
+      const res = createMockRes();
+      await solanaRpcHandler(
+        {
+          method: 'GET',
+          headers: {
+            host: 'targetsfi.app',
+            origin: 'https://targetsfi.app',
+            'sec-fetch-site': 'same-origin',
+            cookie: cookiePair,
+            'user-agent': 'TestUA/1.0',
+          },
+          query: { wallet: '332xM3WW4ekckVhgLpRExdxoLw9byXgLtN8LNZVV4Uxt' },
+        },
+        res,
+      );
+      assert.equal(res.statusCode, 200);
+      assert.ok(primaryCalls >= 1);
+      assert.ok(fallbackCalls >= 1);
+      assert.equal(res.body?.solAmount, 2.5);
+    });
+  } finally {
+    globalThis.fetch = origFetch;
+    if (origKey === undefined) delete process.env.HELIUS_API_KEY;
+    else process.env.HELIUS_API_KEY = origKey;
+    resetRateLimits();
+  }
 });

@@ -16,7 +16,6 @@ import {
   ComputeBudgetProgram,
   Connection,
   PublicKey,
-  SystemProgram,
   TransactionInstruction,
   TransactionMessage,
   VersionedTransaction,
@@ -29,6 +28,7 @@ import {
   PHOENIX_FLIGHT_FEE_BPS,
   PHOENIX_FLIGHT_PROGRAM_ID,
   PUBLIC_FALLBACK_RPC_URL,
+  buildCancelAllOrdersTx as buildNativeCancelAllOrdersTx,
   calcUsdTickSize,
   computeProtectiveCloseTicks,
   estimatePriorityFeeMicroLamports,
@@ -62,10 +62,11 @@ export const CORE_SYMBOLS = ['SOL', 'ETH', 'BTC', 'GOLD', 'SILVER', 'NVDA', 'QQQ
 
 export const FALLBACK_MARKETS = [
   { symbol: 'SOL', name: 'Solana', assetClass: 'crypto', priceUsd: 70.50, rawTickSize: 100, usdTickSize: 0.01, baseLotsDecimals: 2, takerFeeBps: 3.5, makerFeeBps: 0.5, maxLeverage: 25, marketPubkey: '71Si24E4uc3oCaPbPZTozC1ptSNNqygjjebxSmErSsC2', splinePubkey: '' },
-  { symbol: 'ETH', name: 'Ethereum', assetClass: 'crypto', priceUsd: 1650.00, rawTickSize: 100, usdTickSize: 0.01, baseLotsDecimals: 3, takerFeeBps: 3.5, makerFeeBps: 0.5, maxLeverage: 50, marketPubkey: '', splinePubkey: '' },
-  { symbol: 'BTC', name: 'Bitcoin', assetClass: 'crypto', priceUsd: 67050.0, rawTickSize: 1000, usdTickSize: 0.10, baseLotsDecimals: 4, takerFeeBps: 3.5, makerFeeBps: 0.5, maxLeverage: 50, marketPubkey: '', splinePubkey: '' },
-  { symbol: 'GOLD', name: 'Gold', assetClass: 'commodities', priceUsd: 4130.00, rawTickSize: 100, usdTickSize: 0.01, baseLotsDecimals: 3, takerFeeBps: 3.5, makerFeeBps: 0.5, maxLeverage: 25, marketPubkey: '', splinePubkey: '' },
-  { symbol: 'NVDA', name: 'NVIDIA', assetClass: 'equities', priceUsd: 138.50, rawTickSize: 100, usdTickSize: 0.01, baseLotsDecimals: 2, takerFeeBps: 3.5, makerFeeBps: 0.5, maxLeverage: 20, marketPubkey: '', splinePubkey: '' },
+  { symbol: 'ETH', name: 'Ethereum', assetClass: 'crypto', priceUsd: 1650.00, rawTickSize: 100, usdTickSize: 0.10, baseLotsDecimals: 3, takerFeeBps: 3.5, makerFeeBps: 0.5, maxLeverage: 50, marketPubkey: '', splinePubkey: '' },
+  { symbol: 'BTC', name: 'Bitcoin', assetClass: 'crypto', priceUsd: 67050.0, rawTickSize: 100, usdTickSize: 1.00, baseLotsDecimals: 4, takerFeeBps: 3.5, makerFeeBps: 0.5, maxLeverage: 50, marketPubkey: '', splinePubkey: '' },
+  { symbol: 'GOLD', name: 'Gold', assetClass: 'commodities', priceUsd: 4130.00, rawTickSize: 100, usdTickSize: 0.10, baseLotsDecimals: 3, takerFeeBps: 3.5, makerFeeBps: 0.5, maxLeverage: 25, marketPubkey: '', splinePubkey: '' },
+  { symbol: 'SILVER', name: 'Silver', assetClass: 'commodities', priceUsd: 32.50, rawTickSize: 10, usdTickSize: 0.001, baseLotsDecimals: 2, takerFeeBps: 3.5, makerFeeBps: 0.5, maxLeverage: 20, marketPubkey: '', splinePubkey: '' },
+  { symbol: 'NVDA', name: 'NVIDIA', assetClass: 'equities', priceUsd: 138.50, rawTickSize: 10, usdTickSize: 0.01, baseLotsDecimals: 3, takerFeeBps: 3.5, makerFeeBps: 0.5, maxLeverage: 20, marketPubkey: '', splinePubkey: '' },
   { symbol: 'QQQ', name: 'Nasdaq 100', assetClass: 'equities', priceUsd: 605.00, rawTickSize: 100, usdTickSize: 0.01, baseLotsDecimals: 2, takerFeeBps: 3.5, makerFeeBps: 0.5, maxLeverage: 20, marketPubkey: '', splinePubkey: '' },
   { symbol: 'SPCX', name: 'SpaceX', assetClass: 'equities', priceUsd: 112.00, rawTickSize: 100, usdTickSize: 0.01, baseLotsDecimals: 2, takerFeeBps: 3.5, makerFeeBps: 0.5, maxLeverage: 10, marketPubkey: '', splinePubkey: '' },
   { symbol: 'TSLA', name: 'Tesla', assetClass: 'equities', priceUsd: 338.00, rawTickSize: 100, usdTickSize: 0.01, baseLotsDecimals: 2, takerFeeBps: 3.5, makerFeeBps: 0.5, maxLeverage: 20, marketPubkey: '', splinePubkey: '' },
@@ -193,7 +194,7 @@ export async function fetchAllPhoenixMarkets() {
             assetClass: m.metadata?.assetClass || 'crypto',
             priceUsd: 0,
             rawTickSize: rawTick,
-            usdTickSize: rawTick / 10_000,
+            usdTickSize: calcUsdTickSize(rawTick, m.baseLotsDecimals ?? 2),
             baseLotsDecimals: Number(m.baseLotsDecimals ?? 2),
             takerFeeBps: Number(((m.takerFee ?? 0.00035) * 10_000).toFixed(2)),
             makerFeeBps: Number(((m.makerFee ?? 0.00005) * 10_000).toFixed(2)),
@@ -250,8 +251,8 @@ export function walkOrderbookVwap(book, side, targetUnits) {
       vwapPx: topPx || 0,
       worstPx: topPx || 0,
       impactBps: 0,
-      coveragePct: 100,
-      levelsConsumed: 1,
+      coveragePct: 0,
+      levelsConsumed: 0,
     }
   }
 
@@ -463,10 +464,10 @@ export async function fetchLivePairTelemetry(symA, symB) {
   const lastFundA = fundARes.status === 'fulfilled' ? fundARes.value?.points?.slice(-1)?.[0] : null
   const lastFundB = fundBRes.status === 'fulfilled' ? fundBRes.value?.points?.slice(-1)?.[0] : null
 
-  const pxA = bookA?.mid || Number.parseFloat(lastFundA?.markPrice) || Number(candlesA.slice(-1)?.[0]?.close) || 100
-  const pxB = bookB?.mid || Number.parseFloat(lastFundB?.markPrice) || Number(candlesB.slice(-1)?.[0]?.close) || 100
+  const pxA = bookA?.mid || Number.parseFloat(lastFundA?.markPrice) || Number(candlesA.slice(-1)?.[0]?.close) || 0
+  const pxB = bookB?.mid || Number.parseFloat(lastFundB?.markPrice) || Number(candlesB.slice(-1)?.[0]?.close) || 0
 
-  const stats = computePairStatisticalAnalytics(candlesA, candlesB, pxA, pxB)
+  const stats = computePairStatisticalAnalytics(candlesA, candlesB, pxA > 0 ? pxA : null, pxB > 0 ? pxB : null)
 
   const rateHrBpsA = Number.parseFloat(lastFundA?.fundingRate) || 0
   const rateHrBpsB = Number.parseFloat(lastFundB?.fundingRate) || 0
@@ -474,18 +475,18 @@ export async function fetchLivePairTelemetry(symA, symB) {
   const fundingAprPctB = (rateHrBpsB * 24 * 365) / 100
   const netFundingHourlyBps = Number((rateHrBpsB - rateHrBpsA).toFixed(4))
 
-  const synBid = bookA && bookB ? bookA.bestBid / bookB.bestAsk : pxA / pxB
-  const synAsk = bookA && bookB ? bookA.bestAsk / bookB.bestBid : pxA / pxB
-  const synMid = pxA / pxB
-  const synSpreadBps = synMid > 0 ? ((synAsk - synBid) / synMid) * 10_000 : 2.5
+  const synBid = bookA && bookB ? bookA.bestBid / bookB.bestAsk : (pxA > 0 && pxB > 0 ? pxA / pxB : 0)
+  const synAsk = bookA && bookB ? bookA.bestAsk / bookB.bestBid : (pxA > 0 && pxB > 0 ? pxA / pxB : 0)
+  const synMid = pxA > 0 && pxB > 0 ? pxA / pxB : 0
+  const synSpreadBps = synMid > 0 && synAsk >= synBid ? ((synAsk - synBid) / synMid) * 10_000 : 0
 
   return {
     symA,
     symB,
     pxA,
     pxB,
-    bookA: bookA || { bestBid: pxA * 0.9995, bestAsk: pxA * 1.0005, mid: pxA, spreadBps: 1.0, bids: [[pxA * 0.9995, 1000]], asks: [[pxA * 1.0005, 1000]] },
-    bookB: bookB || { bestBid: pxB * 0.9995, bestAsk: pxB * 1.0005, mid: pxB, spreadBps: 1.0, bids: [[pxB * 0.9995, 1000]], asks: [[pxB * 1.0005, 1000]] },
+    bookA: bookA || { bestBid: 0, bestAsk: 0, mid: 0, spreadBps: 0, bids: [], asks: [] },
+    bookB: bookB || { bestBid: 0, bestAsk: 0, mid: 0, spreadBps: 0, bids: [], asks: [] },
     synBid,
     synAsk,
     synMid,
@@ -697,10 +698,15 @@ export function computeSyntheticPairPlan({
   const isMaker = executionStyle === 'maker'
   const rawBookA = isMaker ? (telemetry?.bookA?.bids || []) : (telemetry?.bookA?.asks || [])
   const rawBookB = isMaker ? (telemetry?.bookB?.asks || []) : (telemetry?.bookB?.bids || [])
-  const rawAsksA = rawBookA.map(([price, qty]) => ({ price: Number(price), qty: Number(qty) }))
-  const rawBidsB = rawBookB.map(([price, qty]) => ({ price: Number(price), qty: Number(qty) }))
-  const asksA = rawAsksA.length > 0 ? rawAsksA : [{ price: Number(marketA.priceUsd || 100), qty: 10_000 }]
-  const bidsB = rawBidsB.length > 0 ? rawBidsB : [{ price: Number(marketB.priceUsd || 100), qty: 10_000 }]
+  const rawAsksA = rawBookA
+    .map(([price, qty]) => ({ price: Number(price), qty: Number(qty) }))
+    .filter((l) => Number.isFinite(l.price) && Number.isFinite(l.qty) && l.price > 0 && l.qty > 0)
+  const rawBidsB = rawBookB
+    .map(([price, qty]) => ({ price: Number(price), qty: Number(qty) }))
+    .filter((l) => Number.isFinite(l.price) && Number.isFinite(l.qty) && l.price > 0 && l.qty > 0)
+  // Fail-closed: never synthesize fake $100 / 10k-lot orderbook levels when live L2 is empty
+  const asksA = rawAsksA
+  const bidsB = rawBidsB
 
   const numOr = (v, fb) => (v !== null && v !== undefined && Number.isFinite(Number(v)) ? Number(v) : fb)
 
@@ -774,10 +780,11 @@ export function computeSyntheticPairPlan({
         netFundingCarryBps,
       })
       const marginBlocked = String(res.signal_gate_reason || '').startsWith('Min 1-lot')
-      const tradeableSignal = !marginBlocked && Boolean(res.tradeable_signal) && edgeGate.passed
-      const valid = !marginBlocked && (allowOverride ? true : tradeableSignal)
-      const signalGateReason = marginBlocked
-        ? res.signal_gate_reason
+      const bookBlocked = asksA.length === 0 || bidsB.length === 0 || !res.leg_a || !res.leg_b
+      const tradeableSignal = !marginBlocked && !bookBlocked && Boolean(res.tradeable_signal) && edgeGate.passed
+      const valid = !marginBlocked && !bookBlocked && (allowOverride ? true : tradeableSignal)
+      const signalGateReason = bookBlocked || marginBlocked
+        ? (res.signal_gate_reason || res.error || 'L2 orderbook is empty.')
         : (!edgeGate.passed ? edgeGate.reason : (res.signal_gate_reason || ''))
 
       return {
@@ -1396,68 +1403,6 @@ export async function buildAtomicPairMainnetTx({
     phoenixProgramId,
     flightProgramId: PHOENIX_FLIGHT_PROGRAM_ID,
     compiled,
-  }
-}
-
-export async function buildAtomicPairDevnetTx({
-  account,
-  marketA,
-  marketB,
-  plan,
-  action = 'open',
-  sessionDay = 1,
-  connection: externalConn = null,
-}) {
-  const payer = new PublicKey(String(account || '').trim())
-  if (!plan?.valid) throw new Error(plan?.error || 'Invalid pair')
-
-  const compiled = await compileAtomicPairInstructions({
-    authorityAddress: payer.toBase58(),
-    marketA,
-    marketB,
-    plan,
-    action,
-  })
-
-  const memoPayload = {
-    app: 'TargetsFi:TargetPerp:v2',
-    ref: PHOENIX_REFERRAL_CODE,
-    act: action,
-    mode: plan.executionStyle,
-    day: sessionDay,
-    pair: `${plan.legA.symbol}/${plan.legB.symbol}`,
-    volUsd: Number(plan.exactTotalVolumeUsd.toFixed(2)),
-    vwapBps: Number(plan.vwapImpactBps.toFixed(2)),
-    tpUsd: Number(plan.netTpPnlUsd.toFixed(2)),
-    phxIxs: compiled.phoenixIxCount,
-    phxBytes: compiled.wireBytesLength,
-    ts: Math.floor(Date.now() / 1000),
-  }
-
-  const memoBytes = new TextEncoder().encode(JSON.stringify(memoPayload))
-  const conn = externalConn || new Connection(DEVNET_RPC_URL, 'confirmed')
-  const { blockhash, lastValidBlockHeight } = await conn.getLatestBlockhash('confirmed')
-
-  const msg = new TransactionMessage({
-    payerKey: payer,
-    recentBlockhash: blockhash,
-    instructions: [
-      ComputeBudgetProgram.setComputeUnitLimit({ units: 180_000 }),
-      SystemProgram.transfer({ fromPubkey: payer, toPubkey: payer, lamports: 0 }),
-      new TransactionInstruction({
-        programId: SPL_MEMO_PROGRAM_ID,
-        keys: [{ pubkey: payer, isSigner: true, isWritable: false }],
-        data: memoBytes,
-      }),
-    ],
-  }).compileToV0Message()
-
-  return {
-    transaction: new VersionedTransaction(msg),
-    blockhash,
-    lastValidBlockHeight,
-    compiled,
-    memoPayload,
   }
 }
 
@@ -2300,39 +2245,18 @@ export async function fetchPhoenixPortfolioDashboard(authorityAddress, { range =
   }
 }
 
-export async function buildCancelAllOrdersTx({ account, symbol, connection: externalConn = null }) {
-  const payer = new PublicKey(String(account || '').trim())
-  const client = getPhoenixClient()
-  const cancelIx = await client.ixs.buildCancelAll({
-    authority: payer.toBase58(),
+export async function buildCancelAllOrdersTx({ account, symbol, subaccountIndex = 0, connection: externalConn = null }) {
+  const rpcUrl = typeof externalConn === 'string' && externalConn
+    ? externalConn
+    : (externalConn?.rpcEndpoint || MAINNET_RPC_URL)
+  return buildNativeCancelAllOrdersTx({
+    authority: String(account || '').trim(),
     symbol,
+    hasLimitOrders: true,
+    includeConditional: true,
+    subaccountIndex,
+    rpcUrl,
   })
-  const { conn, blockhash, lastValidBlockHeight, activeRpcUrl } = externalConn
-    ? await externalConn
-        .getLatestBlockhash('confirmed')
-        .then((bh) => ({ conn: externalConn, ...bh, activeRpcUrl: MAINNET_RPC_URL }))
-        .catch(() => getLatestBlockhashWithFallback(PUBLIC_FALLBACK_RPC_URL))
-    : await getLatestBlockhashWithFallback(MAINNET_RPC_URL)
-  const priorityFeeMicroLamports = await estimatePriorityFeeMicroLamports(conn)
-  const msg = new TransactionMessage({
-    payerKey: payer,
-    recentBlockhash: blockhash,
-    instructions: [
-      ComputeBudgetProgram.setComputeUnitLimit({ units: 180_000 }),
-      ComputeBudgetProgram.setComputeUnitPrice({ microLamports: priorityFeeMicroLamports }),
-      kitInstructionToWeb3(cancelIx),
-    ],
-  }).compileToV0Message()
-
-  return {
-    transaction: new VersionedTransaction(msg),
-    blockhash,
-    lastValidBlockHeight,
-    activeRpcUrl,
-    priorityFeeMicroLamports,
-    phoenixProgramId: resolvePhoenixProgramId(cachedExchangeSnapshot, client),
-    flightProgramId: PHOENIX_FLIGHT_PROGRAM_ID,
-  }
 }
 
 /** Computes a minimal ReduceOnly rebalance leg to bring Net Account Delta back toward $0. */
@@ -2372,6 +2296,7 @@ export function computeDeltaRebalancePlan({ openPositions = [], markets = [] }) 
   return {
     needed: true,
     symbol: chosen.symbol,
+    subaccountIndex: Number(chosen.subaccountIndex ?? 0),
     positionSide: targetSide,
     closeSide: targetSide === 'LONG' ? 'SELL' : 'BUY',
     markPrice,
@@ -2398,12 +2323,14 @@ export async function buildDeltaRebalanceTx({ account, openPositions = [], marke
   const traderAccount = await client.pda.getTraderAddress({
     authority: payer.toBase58(),
     traderPdaIndex: 0,
-    subaccountIndex: 0,
+    subaccountIndex: plan.subaccountIndex ?? 0,
   })
   const isCloseLong = plan.positionSide === 'LONG'
-  const usdTick = (Number(mktSnap.tickSize) || 100) * Math.pow(10, Number(mktSnap.baseLotsDecimals ?? 2) - 6)
-  const slipPx = isCloseLong ? plan.markPrice * 0.992 : plan.markPrice * 1.008
-  const limitTicks = BigInt(Math.max(1, Math.round(slipPx / usdTick)))
+  const usdTick = calcUsdTickSize(mktSnap.tickSize, mktSnap.baseLotsDecimals ?? 2)
+  const limitTicks = computeProtectiveCloseTicks(isCloseLong, plan.markPrice, usdTick, 80n)
+  if (limitTicks === null) {
+    throw new Error(`Invalid mark price for ${plan.symbol} delta rebalance collar.`)
+  }
 
   const rawIx = buildPlaceMarketOrderIx({
     trader: payer.toBase58(),
@@ -2432,8 +2359,8 @@ export async function buildDeltaRebalanceTx({ account, openPositions = [], marke
 
   const { conn, blockhash, lastValidBlockHeight, activeRpcUrl } = await resolveMainnetRpcBlockhash(externalConn)
   const priorityFeeMicroLamports = await estimatePriorityFeeMicroLamports(conn)
-  const buildTx = (units, bh) =>
-    new VersionedTransaction(
+  const buildTx = (units, bh) => {
+    const vtx = new VersionedTransaction(
       new TransactionMessage({
         payerKey: payer,
         recentBlockhash: bh,
@@ -2444,9 +2371,14 @@ export async function buildDeltaRebalanceTx({ account, openPositions = [], marke
         ],
       }).compileToV0Message(),
     )
+    return { tx: vtx, wireBytes: vtx.serialize().byteLength }
+  }
 
-  const probeTx = buildTx(400_000, blockhash)
-  const sim = await simulateMainnetTransaction(probeTx, conn).catch(() => ({ ok: false, unitsConsumed: 0 }))
+  const probe = buildTx(400_000, blockhash)
+  if (probe.wireBytes > 1232) {
+    throw new Error(`Rebalance tx exceeds Solana MTU (${probe.wireBytes}/1232 bytes)`)
+  }
+  const sim = await simulateMainnetTransaction(probe.tx, conn).catch(() => ({ ok: false, unitsConsumed: 0 }))
   const cuConsumed = Number(sim.unitsConsumed || 0)
   const computeUnits = sim.ok && cuConsumed > 0
     ? Math.min(1_000_000, Math.max(180_000, Math.ceil(cuConsumed * 1.25)))
@@ -2454,9 +2386,11 @@ export async function buildDeltaRebalanceTx({ account, openPositions = [], marke
   const freshBh = await conn.getLatestBlockhash('confirmed').catch(() => null)
   const finalBlockhash = freshBh?.blockhash || blockhash
   const finalLastValidBlockHeight = freshBh?.lastValidBlockHeight ?? lastValidBlockHeight
+  const finalBuilt = buildTx(computeUnits, finalBlockhash)
 
   return {
-    transaction: buildTx(computeUnits, finalBlockhash),
+    transaction: finalBuilt.tx,
+    wireBytesLength: finalBuilt.wireBytes,
     blockhash: finalBlockhash,
     lastValidBlockHeight: finalLastValidBlockHeight,
     activeRpcUrl,
@@ -2469,7 +2403,7 @@ export async function buildDeltaRebalanceTx({ account, openPositions = [], marke
   }
 }
 
-/** Builds 1-click atomic ReduceOnly IOC tx closing all active Phoenix positions (plus active SL/OCO triggers within MTU). */
+/** Builds 1-click atomic ReduceOnly IOC tx closing all active Phoenix positions across subaccounts (plus active SL/OCO triggers within MTU). */
 export async function buildAtomicCloseAllTx({ account, openPositions = [], connection: externalConn = null }) {
   const payer = new PublicKey(String(account || '').trim())
   const active = (openPositions || []).filter((p) => Number(p?.size || 0) > 1e-9)
@@ -2480,28 +2414,41 @@ export async function buildAtomicCloseAllTx({ account, openPositions = [], conne
   cachedExchangeSnapshot = snap
   const phoenixProgramId = resolvePhoenixProgramId(snap, client)
 
-  const traderAccount = await client.pda.getTraderAddress({
-    authority: payer.toBase58(),
-    traderPdaIndex: 0,
-    subaccountIndex: 0,
-  })
-
+  const traderBySub = new Map()
+  const closedMktsBySub = new Map()
   const nowBig = BigInt(Date.now())
   const wrappedIxs = []
-  const closedMktBySymbol = new Map()
+
   for (let i = 0; i < active.length; i++) {
     const pos = active[i]
     const sym = String(pos.symbol || '').toUpperCase()
     const mktSnap = snap.markets.find((m) => String(m.symbol || '').toUpperCase() === sym)
     if (!mktSnap) throw new Error(`Market ${pos.symbol} not found on Phoenix`)
-    closedMktBySymbol.set(sym, mktSnap)
+
+    const subIdx = Number.isInteger(Number(pos.subaccountIndex)) && Number(pos.subaccountIndex) >= 0
+      ? Number(pos.subaccountIndex)
+      : 0
+    let traderAccount = traderBySub.get(subIdx)
+    if (!traderAccount) {
+      traderAccount = await client.pda.getTraderAddress({
+        authority: payer.toBase58(),
+        traderPdaIndex: 0,
+        subaccountIndex: subIdx,
+      })
+      traderBySub.set(subIdx, traderAccount)
+    }
+    if (!closedMktsBySub.has(subIdx)) closedMktsBySub.set(subIdx, new Map())
+    closedMktsBySub.get(subIdx).set(sym, mktSnap)
 
     const lotDec = Number(mktSnap.baseLotsDecimals ?? 2)
     const usdTick = calcUsdTickSize(mktSnap.tickSize, lotDec)
     const baseLots = BigInt(Math.max(1, Math.round(Number(pos.size) * Math.pow(10, lotDec))))
     const isLong = String(pos.side || '').toUpperCase() === 'LONG'
-    const refMarkPx = Number(pos.markPrice ?? pos.markPx ?? 0)
+    const refMarkPx = Number(pos.markPrice ?? pos.markPx ?? pos.entryPrice ?? 0)
     const limitTicks = computeProtectiveCloseTicks(isLong, refMarkPx, usdTick, 150n)
+    if (limitTicks === null) {
+      throw new Error(`Cannot close ${sym} safely: mark price missing for 1.5% protective collar.`)
+    }
 
     const rawIx = buildPlaceMarketOrderIx({
       trader: payer.toBase58(),
@@ -2531,17 +2478,22 @@ export async function buildAtomicCloseAllTx({ account, openPositions = [], conne
 
   const web3Ixs = wrappedIxs.map(kitInstructionToWeb3)
   const { conn, blockhash, lastValidBlockHeight, activeRpcUrl } = await resolveMainnetRpcBlockhash(externalConn)
-  const [priorityFeeMicroLamports, condCancelIxs] = await Promise.all([
+  const [priorityFeeMicroLamports, condCancelGroups] = await Promise.all([
     estimatePriorityFeeMicroLamports(conn),
-    collectConditionalCancelWeb3Ixs(
-      conn,
-      client,
-      phoenixProgramId,
-      payer.toBase58(),
-      traderAccount,
-      Array.from(closedMktBySymbol.values()),
+    Promise.all(
+      Array.from(closedMktsBySub.entries()).map(([subIdx, mktMap]) =>
+        collectConditionalCancelWeb3Ixs(
+          conn,
+          client,
+          phoenixProgramId,
+          payer.toBase58(),
+          traderBySub.get(subIdx),
+          Array.from(mktMap.values()),
+        ),
+      ),
     ),
   ])
+  const condCancelIxs = condCancelGroups.flat()
 
   const compileWithBudget = (units, bh, lookupTables = [], includeCondCancels = true) => {
     const postIxs = includeCondCancels ? condCancelIxs : []

@@ -228,7 +228,10 @@ export default async function handler(req, res) {
       const upstream = await fetchWithFailover(body);
       res.setHeader('X-Cache', 'BYPASS');
       res.setHeader('Content-Type', 'application/json');
-      return res.status(upstream.status).send(upstream.text);
+      if (!upstream.parsed || typeof upstream.parsed !== 'object') {
+        return res.status(502).json({ error: 'Solana RPC returned invalid JSON' });
+      }
+      return res.status(upstream.status).json(upstream.parsed);
     }
 
     const results = await Promise.all(body.map(resolveSingleRpcCall));

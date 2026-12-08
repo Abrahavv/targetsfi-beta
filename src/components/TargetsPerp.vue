@@ -1163,7 +1163,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
+import { computed, onActivated, onDeactivated, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { Connection } from '@solana/web3.js'
 import CoinIcon from './CoinIcon.vue'
@@ -1171,7 +1171,7 @@ import PhoenixOrderflowChart from './PhoenixOrderflowChart.vue'
 import SharePositionModal from './SharePositionModal.vue'
 import { useProtocolStore } from '../stores/protocol.js'
 import { ensureWasmLoaded, getWasmSync } from '../core/rust/targetsfiBridge.js'
-import { signAndSendDevnetTransaction } from '../core/domain/SolanaWalletService.js'
+import { signAndSendMainnetTransaction } from '../core/domain/SolanaWalletService.js'
 import { sanitizePerpQuery } from '../core/domain/deepLinkSanitizer.js'
 import { FALLBACK_MARKETS } from '../core/phoenix/PhoenixPairEngine.js'
 import {
@@ -1680,6 +1680,12 @@ const vwapImpactBps = computed(() => {
 })
 
 const executionGateReason = computed(() => {
+  if (dailyDrawdownLocked.value) {
+    return `Daily loss limit reached ($${Math.abs(realizedToday.value).toFixed(2)} / $${maxDailyLossUsd.value.toFixed(2)}) — trading locked.`
+  }
+  if (dailyGoalHit.value && goals.value.lockOnDailyGoal) {
+    return `Daily profit goal reached ($${realizedToday.value.toFixed(2)}) — session locked.`
+  }
   if (!orderPlan.value) return ''
   if (Number(orderPlan.value.total_base_lots || 0) <= 0) {
     return 'Order size is below Phoenix minimum lot size for this market.'
@@ -1730,19 +1736,14 @@ const orderPlan = computed(() => {
   if (!wasm?.wasm_compute_target_perp_order_plan) return null
 
   const sameSym = normalizeSymKey(streamState.value.symbol) === normalizeSymKey(selectedSymbol.value)
-  const pxFallback = activeMarket.value.priceUsd || 100
   const bids = sameSym && streamState.value.bids.length > 0
     ? streamState.value.bids.map(([price, qty]) => ({ price, qty }))
-    : [{ price: pxFallback * 0.9995, qty: 10_000 }]
+    : []
   const asks = sameSym && streamState.value.asks.length > 0
     ? streamState.value.asks.map(([price, qty]) => ({ price, qty }))
-    : [{ price: pxFallback * 1.0005, qty: 10_000 }]
+    : []
 
   try {
-    const wasmMaxLossBudget = Math.max(
-      maxDailyLossUsd.value,
-      tradeRiskUsd.value + Math.abs(Math.min(0, realizedToday.value)) + 0.01,
-    )
     return wasm.wasm_compute_target_perp_order_plan(
       {
         symbol: activeMarket.value.symbol,
@@ -1759,7 +1760,7 @@ const orderPlan = computed(() => {
       effectiveEquityUsd.value,
       activeDailyGoalUsd.value,
       realizedToday.value,
-      wasmMaxLossBudget,
+      maxDailyLossUsd.value,
       tradeTargetUsd.value,
       tradeRiskUsd.value,
       leverageCap.value,
@@ -1918,7 +1919,7 @@ async function sendProtectedPerpTx(built) {
   const sendConn = built.activeRpcUrl && built.activeRpcUrl !== MAINNET_RPC_URL
     ? new Connection(built.activeRpcUrl, 'confirmed')
     : mainnetConn
-  return signAndSendDevnetTransaction(built.transaction, sendConn, protocolStore.walletProvider || 'auto', {
+  return signAndSendMainnetTransaction(built.transaction, sendConn, protocolStore.walletProvider || 'auto', {
     ...built,
     securityPolicy: {
       expectedFeePayer: protocolStore.walletAddress,
@@ -1932,8 +1933,8 @@ async function sendProtectedPerpTx(built) {
 async function executeOrder() {
   if (!orderPlan.value?.valid) return
   statusMsg.value = null
-  if (executionGateReason.value) {
-    statusMsg.value = { kind: 'error', text: executionGateReason.value }
+  if (dailyDrawdownLocked.value || (dailyGoalHit.value && goals.value.lockOnDailyGoal) || executionGateReason.value) {
+    statusMsg.value = { kind: 'error', text: executionGateReason.value || 'Risk gate locked.' }
     return
   }
   if (!(await protocolStore.ensureWalletSigner())) {
@@ -2018,10 +2019,16 @@ async function closeSinglePosition(pos) {
       symbol: pos.symbol,
       side: pos.side,
       sizeUnits: pos.size,
-      subaccountIndex: 0,
+      markPriceUsd: Number(pos.markPrice || (normalizeSymKey(pos.symbol) === normalizeSymKey(selectedSymbol.value) ? liveMid.value : 0) || activeMarket.value.priceUsd || 0),
+      subaccountIndex: pos.subaccountIndex ?? 0,
     })
+    if (built.simulation && !built.simulation.ok) {
+      statusMsg.value = { kind: 'error', text: built.simulation.reason || 'Close position simulation failed' }
+      return
+    }
     const sig = await sendProtectedPerpTx(built)
-    statusMsg.value = { kind: 'ok', text: `Position ${pos.symbol} closed`, url: `https://solscan.io/tx/${sig}` }
+    const condTxt = built.conditionalCancelledCount > 0 ? ` (+${built.conditionalCancelledCount} cond cancelled)` : ''
+    statusMsg.value = { kind: 'ok', text: `Position ${pos.symbol} closed${condTxt}`, url: `https://solscan.io/tx/${sig}` }
     await refreshTrader()
   } catch (err) {
     statusMsg.value = { kind: 'error', text: err?.message || 'Error closing position' }
@@ -2269,12 +2276,26 @@ onMounted(async () => {
   statsPoll = setInterval(loadMarketsWithStats, 30_000)
 })
 
+onActivated(() => {
+  if (!stopStream) startSymbolStream(selectedSymbol.value)
+  if (!clockTimer) clockTimer = setInterval(updateFundingCountdown, 1000)
+  if (!traderPoll) traderPoll = setInterval(refreshTrader, 15_000)
+  if (!statsPoll) statsPoll = setInterval(loadMarketsWithStats, 30_000)
+})
+
+onDeactivated(() => {
+  if (stopStream) { stopStream(); stopStream = null }
+  if (traderPoll) { clearInterval(traderPoll); traderPoll = null }
+  if (statsPoll) { clearInterval(statsPoll); statsPoll = null }
+  if (clockTimer) { clearInterval(clockTimer); clockTimer = null }
+})
+
 onUnmounted(() => {
   isUnmounted = true
   document.removeEventListener('pointerdown', onDocPointerDown)
-  if (stopStream) stopStream()
-  if (traderPoll) clearInterval(traderPoll)
-  if (statsPoll) clearInterval(statsPoll)
-  if (clockTimer) clearInterval(clockTimer)
+  if (stopStream) { stopStream(); stopStream = null }
+  if (traderPoll) { clearInterval(traderPoll); traderPoll = null }
+  if (statsPoll) { clearInterval(statsPoll); statsPoll = null }
+  if (clockTimer) { clearInterval(clockTimer); clockTimer = null }
 })
 </script>

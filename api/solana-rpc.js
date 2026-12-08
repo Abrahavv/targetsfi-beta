@@ -107,53 +107,57 @@ export default async function handler(req, res) {
       ttlMs: 15_000,
       staleMs: 60_000,
       fetcher: async () => {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 6_000);
-        try {
-          let rpcResult;
+        const queryWithTimeout = async (url, ms) => {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), ms);
           try {
-            rpcResult = await queryWalletHoldings(primaryRpc, wallet, controller.signal);
-          } catch {
-            if (primaryRpc === PUBLIC_FALLBACK_RPC) throw new Error('RPC unavailable');
-            rpcResult = await queryWalletHoldings(PUBLIC_FALLBACK_RPC, wallet, controller.signal);
+            return await queryWalletHoldings(url, wallet, controller.signal);
+          } finally {
+            clearTimeout(timer);
           }
+        };
 
-          const { balRes, splRes, token22Res } = rpcResult;
-          const solLamports = Number(balRes?.value ?? 0);
-          const solAmount = solLamports / LAMPORTS_PER_SOL;
-
-          const holdings = [
-            ...parseTokenAccounts(splRes, 'spl-token'),
-            ...parseTokenAccounts(token22Res, 'token-2022'),
-          ].sort((a, b) => b.uiAmount - a.uiAmount);
-
-          const usdcHolding = holdings.find((h) => h.mint === USDC_MINT);
-          const usdcBalance = usdcHolding ? usdcHolding.uiAmount : 0;
-
-          const tfxMint = process.env.TFX_MINT ? String(process.env.TFX_MINT).trim() : null;
-          const tfxHolding = tfxMint ? holdings.find((h) => h.mint === tfxMint) : null;
-          const tfxBalance = tfxHolding ? tfxHolding.uiAmount : 0;
-
-          const feeTier =
-            tfxBalance >= 10_000
-              ? { flowFeeBps: 5, tier: 'TFX-ZeroLock' }
-              : { flowFeeBps: 15, tier: 'Standard' };
-
-          return {
-            wallet,
-            slot: balRes?.context?.slot ?? null,
-            solLamports,
-            solAmount,
-            usdcBalance,
-            tfxMint,
-            tfxBalance,
-            feeTier,
-            holdingsCount: holdings.length,
-            holdings: holdings.slice(0, 50),
-          };
-        } finally {
-          clearTimeout(timer);
+        let rpcResult;
+        try {
+          rpcResult = await queryWithTimeout(primaryRpc, 4_500);
+        } catch {
+          if (primaryRpc === PUBLIC_FALLBACK_RPC) throw new Error('RPC unavailable');
+          rpcResult = await queryWithTimeout(PUBLIC_FALLBACK_RPC, 4_500);
         }
+
+        const { balRes, splRes, token22Res } = rpcResult;
+        const solLamports = Number(balRes?.value ?? 0);
+        const solAmount = solLamports / LAMPORTS_PER_SOL;
+
+        const holdings = [
+          ...parseTokenAccounts(splRes, 'spl-token'),
+          ...parseTokenAccounts(token22Res, 'token-2022'),
+        ].sort((a, b) => b.uiAmount - a.uiAmount);
+
+        const usdcHolding = holdings.find((h) => h.mint === USDC_MINT);
+        const usdcBalance = usdcHolding ? usdcHolding.uiAmount : 0;
+
+        const tfxMint = process.env.TFX_MINT ? String(process.env.TFX_MINT).trim() : null;
+        const tfxHolding = tfxMint ? holdings.find((h) => h.mint === tfxMint) : null;
+        const tfxBalance = tfxHolding ? tfxHolding.uiAmount : 0;
+
+        const feeTier =
+          tfxBalance >= 10_000
+            ? { flowFeeBps: 5, tier: 'TFX-ZeroLock' }
+            : { flowFeeBps: 15, tier: 'Standard' };
+
+        return {
+          wallet,
+          slot: balRes?.context?.slot ?? null,
+          solLamports,
+          solAmount,
+          usdcBalance,
+          tfxMint,
+          tfxBalance,
+          feeTier,
+          holdingsCount: holdings.length,
+          holdings: holdings.slice(0, 50),
+        };
       },
     });
 

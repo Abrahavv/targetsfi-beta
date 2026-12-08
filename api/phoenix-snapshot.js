@@ -38,14 +38,21 @@ export default async function handler(req, res) {
       staleMs: 3_600_000,
       fetcher: async () => {
         const client = createPhoenixClient({ auth: false });
-        const snap = await Promise.race([
-          client.api.exchange().getSnapshot(),
-          new Promise((_, rej) => setTimeout(() => rej(new Error('Phoenix snapshot timeout')), 6_000)),
-        ]);
-        if (!snap || !Array.isArray(snap.markets) || snap.markets.length === 0) {
-          throw new Error('Empty Phoenix exchange snapshot');
+        let timer;
+        try {
+          const snap = await Promise.race([
+            client.api.exchange().getSnapshot(),
+            new Promise((_, rej) => {
+              timer = setTimeout(() => rej(new Error('Phoenix snapshot timeout')), 6_000);
+            }),
+          ]);
+          if (!snap || !Array.isArray(snap.markets) || snap.markets.length === 0) {
+            throw new Error('Empty Phoenix exchange snapshot');
+          }
+          return serializeWithBigInt(snap);
+        } finally {
+          clearTimeout(timer);
         }
-        return serializeWithBigInt(snap);
       },
     });
 

@@ -583,7 +583,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onActivated, onDeactivated, onMounted, onUnmounted, ref, watch } from 'vue'
 import { Connection } from '@solana/web3.js'
 import CoinIcon from './CoinIcon.vue'
 import { useProtocolStore } from '../stores/protocol.js'
@@ -1436,8 +1436,26 @@ onMounted(async () => {
   }, 10_000)
 })
 
+onActivated(() => {
+  if (!accountPoll) {
+    accountPoll = setInterval(() => {
+      if (protocolStore.walletAddress) refreshAccountState()
+    }, 10_000)
+  }
+})
+
+onDeactivated(() => {
+  if (accountPoll) {
+    clearInterval(accountPoll)
+    accountPoll = null
+  }
+})
+
 onUnmounted(() => {
   isUnmounted = true
-  if (accountPoll) clearInterval(accountPoll)
+  if (accountPoll) {
+    clearInterval(accountPoll)
+    accountPoll = null
+  }
 })
 </script>

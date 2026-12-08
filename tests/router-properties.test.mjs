@@ -11,7 +11,7 @@ import {
 } from '@solana/web3.js'
 import { createPhoenixClient } from '@ellipsis-labs/rise'
 
-import { assertTransactionSafety } from '../src/core/domain/SolanaWalletService.js'
+import { assertTransactionSafety, signAndSendMainnetTransaction } from '../src/core/domain/SolanaWalletService.js'
 import { sanitizeDeltaQuery, sanitizePerpQuery } from '../src/core/domain/deepLinkSanitizer.js'
 import {
   PHOENIX_BUILDER_AUTHORITY,
@@ -29,6 +29,7 @@ import {
   buildTargetPerpAtomicTx,
   checkVirginReferralStatus,
   fetchWalletUsdcBalance,
+  getExchangeSnap,
   maybeWrapWithFlight,
   resolvePhoenixProgramId,
   fetchAllPhoenixPerpMarketsWithStats,
@@ -204,14 +205,14 @@ test('P3 (Deep-Link Fuzzing): sanitizePerpQuery & sanitizeDeltaQuery reject XSS/
   }
 })
 
-async function runWith429Retry(fn, retries = 2) {
+async function runWith429Retry(fn, retries = 3) {
   for (let i = 0; i <= retries; i++) {
     try {
       return await fn()
     } catch (err) {
       const msg = String(err?.message || err || '')
       if (i < retries && (msg.includes('429') || msg.includes('rate_limited'))) {
-        await new Promise((r) => setTimeout(r, 1500 * (i + 1)))
+        await new Promise((r) => setTimeout(r, 2500 * (i + 1)))
         continue
       }
       throw err
@@ -223,7 +224,7 @@ const testLive = (name, fn) => test(name, () => runWith429Retry(fn))
 
 testLive('P4 (Flight Attribution & Builder Wallet): programId resolved, external wallets wrap to builder PDA, self-fee blocked', async () => {
   const client = createPhoenixClient({ auth: false })
-  const snap = await client.api.exchange().getSnapshot()
+  const snap = await getExchangeSnap(client)
   const resolvedPid = resolvePhoenixProgramId(snap, client)
   assert.equal(resolvedPid, PHOENIX_PERP_PROGRAM_ID_FALLBACK)
 
@@ -710,4 +711,36 @@ testLive('P9 (Atomic Close All & Protective Slippage PBT): RPC preservation, pos
       }),
     )
   }
+})
+
+test('P10 (No-Synthetic Fallback, Live Mainnet Tick Specs & Mandatory Wallet SecurityPolicy)', async () => {
+  await ensureWasmLoaded()
+
+  // 1. Live Phoenix Mainnet tickSize & SILVER parity in FALLBACK_MARKETS
+  const bySym = Object.fromEntries(FALLBACK_MARKETS.map((m) => [m.symbol, m]))
+  assert.equal(bySym.BTC?.usdTickSize, 1.0)
+  assert.equal(bySym.ETH?.usdTickSize, 0.1)
+  assert.equal(bySym.GOLD?.usdTickSize, 0.1)
+  assert.equal(bySym.NVDA?.usdTickSize, 0.01)
+  assert.equal(bySym.SILVER?.usdTickSize, 0.001)
+  assert.equal(bySym.SOL?.usdTickSize, 0.01)
+
+  // 2. Empty L2 orderbook MUST fail closed (never synthesize $100 / qty 10_000 liquidity)
+  const emptyBookPlan = computeSyntheticPairPlan({
+    marketA: bySym.BTC,
+    marketB: bySym.ETH,
+    asksA: [],
+    bidsB: [],
+    stats: { beta: 1.0, zScore: -2.5, hurst: 0.35, halfLifeBars: 8, isMeanReverting: true },
+    marginUsd: 100,
+    leverage: 5,
+    allowOverride: true,
+  })
+  assert.equal(emptyBookPlan.valid, false)
+
+  // 3. signAndSendMainnetTransaction MUST reject when securityPolicy is omitted (fail-closed)
+  await assert.rejects(
+    () => signAndSendMainnetTransaction({}, {}, 'auto', {}),
+    /securityPolicy/i,
+  )
 })

@@ -522,7 +522,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import CoinIcon from './CoinIcon.vue'
 import { ensureWasmLoaded, getWasmSync } from '../core/rust/targetsfiBridge.js'
 import {
@@ -833,13 +833,17 @@ function fallbackL2ToMboRows(levels, isBid) {
   })
 }
 
-const mboDomAsks = computed(() =>
-  Array.isArray(props.asks) && props.asks.length > 0 ? fallbackL2ToMboRows(props.asks, false) : [],
-)
+const mboDomAsks = computed(() => {
+  const realMbo = orderflowBundle.value?.mbo_asks
+  if (Array.isArray(realMbo) && realMbo.length > 0) return realMbo
+  return Array.isArray(props.asks) && props.asks.length > 0 ? fallbackL2ToMboRows(props.asks, false) : []
+})
 
-const mboDomBids = computed(() =>
-  Array.isArray(props.bids) && props.bids.length > 0 ? fallbackL2ToMboRows(props.bids, true) : [],
-)
+const mboDomBids = computed(() => {
+  const realMbo = orderflowBundle.value?.mbo_bids
+  if (Array.isArray(realMbo) && realMbo.length > 0) return realMbo
+  return Array.isArray(props.bids) && props.bids.length > 0 ? fallbackL2ToMboRows(props.bids, true) : []
+})
 
 const currentMapper = computed(() =>
   createViewMapper({
@@ -1747,6 +1751,26 @@ onMounted(async () => {
   if (isChartUnmounted) {
     if (stopCandleWs) { stopCandleWs(); stopCandleWs = null }
     if (stopMboStream) { stopMboStream(); stopMboStream = null }
+  }
+})
+
+onActivated(() => {
+  window.addEventListener('keydown', onKeyDown)
+  if (!stopMboStream) startMboForSymbol(props.symbol)
+  if (!stopCandleWs) loadCandlesAndStream()
+  measurePlot()
+  scheduleDraw()
+})
+
+onDeactivated(() => {
+  window.removeEventListener('keydown', onKeyDown)
+  if (stopCandleWs) {
+    stopCandleWs()
+    stopCandleWs = null
+  }
+  if (stopMboStream) {
+    stopMboStream()
+    stopMboStream = null
   }
 })
 

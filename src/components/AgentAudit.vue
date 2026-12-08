@@ -608,7 +608,7 @@ async function auditWallet(aliasOverride = '') {
           id: String(t.id),
           pnl_usd: Number(t.pnl || 0),
           risk_usd: Math.max(0, Number(t.sizeUsd || 0) * 0.02),
-          fees_usd: Number(t.feesUsd || 0),
+          fees_usd: 0, // t.pnl already net of fees
         })),
         Math.max(100, Number(acct?.equityUsd || 100)),
       )
@@ -656,9 +656,10 @@ async function auditWallet(aliasOverride = '') {
     }
     upsertLeaderboardEntry({ pda: sasPda?.exists ? sasPda.pda : '' })
   } catch (err) {
+    if (reqId !== auditSeq) return
     auditError.value = err?.message || 'Unable to audit wallet on Phoenix CLOB.'
   } finally {
-    auditing.value = false
+    if (reqId === auditSeq) auditing.value = false
   }
 }
 
@@ -686,11 +687,15 @@ function upsertLeaderboardEntry(extra = {}) {
   try {
     localStorage.setItem(LEADERBOARD_KEY, JSON.stringify(leaderboard.value))
   } catch {}
-  if (typeof window !== 'undefined') {
+  const hasVerifiableProof = Boolean(entry.pda || (entry.ed25519Proof && entry.signedMessage && entry.auditor))
+  if (typeof window !== 'undefined' && hasVerifiableProof) {
     apiFetch('/api/agents-leaderboard', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(entry),
+      body: JSON.stringify({
+        ...entry,
+        ed25519Signature: entry.ed25519Proof || undefined,
+      }),
     }).catch(() => {})
   }
 }
@@ -788,7 +793,11 @@ async function signEd25519Proof() {
       providerId: protocolStore.walletProvider || 'auto',
     })
     lastSignedProof.value = proof
-    upsertLeaderboardEntry({ ed25519Proof: proof.ed25519SignatureBase58 })
+    upsertLeaderboardEntry({
+      ed25519Proof: proof.ed25519SignatureBase58,
+      signedMessage: proof.signedMessage,
+      auditor: protocolStore.walletAddress,
+    })
     attestStatusMsg.value = `Ed25519 Proof Signed (${proof.ed25519SignatureBase58.slice(0, 10)}…) · 0 Gas ✓`
   } catch (err) {
     attestErrorMsg.value = err?.message || 'Wallet cancelled or does not support signMessage.'
