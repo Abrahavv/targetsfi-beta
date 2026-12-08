@@ -1148,9 +1148,14 @@ async function closeAllPositionsAtomically() {
     const sig = await sendProtectedDeltaTx(built)
     await refreshAccountState()
     await protocolStore.refreshPhoenixFunds().catch(() => {})
+    const condSuffix = built.conditionalCancelledCount > 0
+      ? ` (+${built.conditionalCancelledCount} SL/OCO trigger(s) cancelled)`
+      : built.conditionalCancelDeferred
+        ? ' (cancel remaining SL triggers in Orders tab)'
+        : ''
     statusMessage.value = {
       kind: 'ok',
-      text: `Closed ${built.closedCount} position(s) atomically.`,
+      text: `Closed ${built.closedCount} position(s) atomically${condSuffix}.`,
       url: `https://solscan.io/tx/${sig}`,
     }
   } catch (err) {

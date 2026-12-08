@@ -598,11 +598,116 @@ test('P8 (Dual-Leg Compiler & $1.00 USDC Micro-Margin): compiles FOK/Maker/Close
   assert.ok(auth)
 })
 
-test('P9 (Atomic Close All): buildAtomicCloseAllTx rejects empty positions cleanly', async () => {
+testLive('P9 (Atomic Close All & Protective Slippage PBT): RPC preservation, post-sim blockhash refresh, ReduceOnly invariants, and 1.5% BigInt collar', async () => {
   const { buildAtomicCloseAllTx } = await import('../src/core/phoenix/PhoenixPairEngine.js')
+  const { computeProtectiveCloseTicks } = await import('../src/core/phoenix/PhoenixNativeService.js')
   assert.equal(typeof buildAtomicCloseAllTx, 'function')
+  assert.equal(typeof computeProtectiveCloseTicks, 'function')
+
+  // 1) Empty positions fail closed
   await assert.rejects(
     () => buildAtomicCloseAllTx({ account: '11111111111111111111111111111111', openPositions: [] }),
     /No open positions to close/,
   )
+
+  // 2) Generative PBT: 200 fuzzed prices/ticks verify BigInt 1.5% protective close collar & fail-closed guards
+  assert.equal(computeProtectiveCloseTicks(true, 0, 0.01), null)
+  assert.equal(computeProtectiveCloseTicks(false, -100, 0.01), null)
+  assert.equal(computeProtectiveCloseTicks(true, Number.NaN, 0.01), null)
+  assert.equal(computeProtectiveCloseTicks(false, Number.POSITIVE_INFINITY, 0.01), null)
+
+  let seed = 0x51a7f1
+  const nextRand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0
+    return seed / 0x100000000
+  }
+  const tickOptions = [0.0001, 0.001, 0.01, 0.1, 1]
+  for (let i = 0; i < 200; i++) {
+    const isLong = nextRand() > 0.5
+    const tick = tickOptions[Math.floor(nextRand() * tickOptions.length)]
+    const px = 0.5 + nextRand() * 100_000
+    const refTicks = BigInt(Math.max(1, Math.round(px / tick)))
+    const out = computeProtectiveCloseTicks(isLong, px, tick, 150n)
+    assert.equal(typeof out, 'bigint')
+    assert.ok(out >= 1n)
+    if (isLong) {
+      const expected = (refTicks * 9850n) / 10_000n
+      assert.equal(out, expected > 0n ? expected : 1n)
+      assert.ok(out <= refTicks)
+    } else {
+      const expected = (refTicks * 10_150n + 9999n) / 10_000n
+      assert.equal(out, expected)
+      assert.ok(out >= refTicks)
+    }
+  }
+
+  // 3) Generative PBT: 15 randomized multi-position portfolios verify B1 (externalConn used), B2 (post-sim blockhash refresh), MTU <= 1232B & safety gate
+  const symbols = ['SOL', 'ETH', 'BTC', 'HYPE', 'TSLA']
+  const mkPubkey = (byteFill) => new PublicKey(new Uint8Array(32).fill(byteFill)).toBase58()
+  const auth = mkPubkey(7)
+  const bh1 = mkPubkey(11)
+  const bh2 = mkPubkey(22)
+
+  for (let trial = 0; trial < 15; trial++) {
+    const count = 1 + (trial % 3)
+    const chosen = []
+    const used = new Set()
+    while (chosen.length < count) {
+      const sym = symbols[Math.floor(nextRand() * symbols.length)]
+      if (used.has(sym)) continue
+      used.add(sym)
+      chosen.push({
+        symbol: sym,
+        side: nextRand() > 0.5 ? 'LONG' : 'SHORT',
+        size: Number((0.05 + nextRand() * 5).toFixed(3)),
+        markPrice: Number((20 + nextRand() * 5000).toFixed(2)),
+      })
+    }
+
+    let bhCalls = 0
+    const mockConn = {
+      rpcEndpoint: 'https://mock-helius.targetsfi.test',
+      async getLatestBlockhash() {
+        bhCalls += 1
+        return bhCalls === 1
+          ? { blockhash: bh1, lastValidBlockHeight: 100_000 }
+          : { blockhash: bh2, lastValidBlockHeight: 100_020 }
+      },
+      async getRecentPrioritizationFees() {
+        return [{ prioritizationFee: 40_000 }]
+      },
+      async getAccountInfo() {
+        return null
+      },
+      async simulateTransaction() {
+        return { value: { err: null, unitsConsumed: 180_000, logs: [] } }
+      },
+    }
+
+    const built = await buildAtomicCloseAllTx({
+      account: auth,
+      openPositions: chosen,
+      connection: mockConn,
+    })
+
+    // B1: externalConn used directly without falling back to public RPC
+    assert.equal(built.activeRpcUrl, 'https://mock-helius.targetsfi.test')
+    // B2: blockhash refreshed after simulation (bh2)
+    assert.equal(bhCalls, 2)
+    assert.equal(built.blockhash, bh2)
+    assert.equal(built.lastValidBlockHeight, 100_020)
+    assert.equal(built.transaction.message.recentBlockhash, bh2)
+    // Exact instruction count (2 ComputeBudget + 1 ReduceOnly close per position) & MTU <= 1232B
+    assert.equal(built.closedCount, chosen.length)
+    assert.equal(built.transaction.message.compiledInstructions.length, 2 + chosen.length)
+    assert.ok(built.wireBytesLength <= 1232, `Close-all exceeded MTU: ${built.wireBytesLength}B`)
+    assert.doesNotThrow(() =>
+      assertTransactionSafety(built.transaction, {
+        expectedFeePayer: auth,
+        phoenixProgramId: built.phoenixProgramId,
+        flightProgramId: built.flightProgramId,
+        allowSplToken: false,
+      }),
+    )
+  }
 })

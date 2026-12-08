@@ -15,7 +15,7 @@
 >
 > TargetsFi is **100% native on Phoenix Trade Perps (`@ellipsis-labs/rise` + Phoenix Flight Builder)** and **Solana Attestation Service (`SAS`)**: zero custom smart contracts and zero protocol custody. Every transaction is compiled client-side, verified against a fail-closed **Program ID Allowlist Gate** (`assertTransactionSafety`), simulated via **Zero-Trust Helius RPC (`/api/rpc`)** protected by strict same-origin + `HttpOnly` HMAC session cookies (`POST /api/session`) + 1,000-user singleflight coalescing, and signed directly by the user's wallet (`Solflare`, `Phantom`, `Backpack`, or Wallet Standard).
 >
-> The quantitative risk engine (`crates/targetsfi-quant` + `crates/targetsfi-wasm`) runs locally in the browser in **WebAssembly (`<1ms`)** with **15 passing / 0 failing** unit tests and **0 `cargo clippy` warnings**. The JavaScript/Solana verification suite (`npm run verify`) runs **38 passing / 0 failing** tests — including **800+ fuzzed adversarial transactions/inputs**, a **1,000-concurrent-user singleflight proof** (`<300ms`, `1` upstream RPC call), **live Solana Attestation Service (`I-9`) PDA simulation & security tests**, and an automated **post-build bundle secret scanner** guaranteeing zero leaked RPC or API keys in `dist/assets/*.js`.
+> The quantitative risk engine (`crates/targetsfi-quant` + `crates/targetsfi-wasm`) runs locally in the browser in **WebAssembly (`<1ms`)** with **15 passing / 0 failing** unit tests and **0 `cargo clippy` warnings**. The JavaScript/Solana verification suite (`npm run verify`) runs **38 passing / 0 failing** tests — including **1,000+ fuzzed adversarial transactions/inputs**, a **1,000-concurrent-user singleflight proof** (`<500ms`, `1` upstream RPC call), **live Solana Attestation Service (`I-9`) PDA simulation & security tests**, and an automated **post-build bundle secret scanner** guaranteeing zero leaked RPC or API keys in `dist/assets/*.js`.
 >
 > **Honest Mainnet vs. Devnet boundary:** `/perp`, `/portfolio` (including Ghost Mode), `/delta`, `/liquidity-heatmap`, `/trading-journal`, `/targets-spot`, `/stonks`, and all 5 Rust WASM calculators operate on **live Solana Mainnet data and real transactions**. In `/agents` (**Phoenix Agent Auditor & SAS Registry**), on-chain wallet scoring reads **live Solana Mainnet Phoenix fills**, while composable **Attestation PDAs** anchor into Solana Foundation's official **Solana Attestation Service (`22zoJMtdu4tQc2PzL74ZUT7FrwgB1Udec8DdW4yw4BdG`)** on **Solana Devnet** alongside instant **0-gas Ed25519 signed proofs**.
 
@@ -140,7 +140,7 @@ Every address, PDA, and transaction below is verifiable directly on Solana Mainn
 | **ROI Targets Discipline + Real Mon–Fri Monthly Calendar + Daily Loss Lock** | ● | — | — | ✅ Live in `TargetsPerp.vue` + Rust WASM `targetsfi-quant` |
 | **Orderflow Microstructure: HVN, Heavy Absorption, CVD, OBI & MBO DOM** | ● | — | — | ✅ Live WS/L2 + Rust WASM `orderflow_chart.rs` |
 | **`/liquidity-heatmap` Multi-Venue Map (Binance + Hyperliquid + Phoenix)** | ● | — | — | ✅ Live L2 walls + 200-bin Rust WASM liquidation density |
-| **`/delta` 1-Tx Dual-Leg Stat-Arb + Hurst Filter + Net-of-Cost Gate + 1-Click Rebalance** | ● | — | — | ✅ Live on Mainnet; `P2`/`P7`/`P8` ($1 USDC micro-margin + dual-leg FOK/Maker/Close) + Rust `stat_arb.rs` verified |
+| **`/delta` 1-Tx Dual-Leg Stat-Arb + Hurst Filter + Net-of-Cost Gate + 1-Click Rebalance & Close All** | ● | — | — | ✅ Live on Mainnet; `P2`/`P7`/`P8`/`P9` ($1 USDC micro-margin, dual-leg FOK/Maker/Close, atomic Close All + 1.5% protective slippage & SL cleanup) + Rust `stat_arb.rs` verified |
 | **`/portfolio` Multi-Subaccount Dashboard + Ghost Mode (`?ghost=`)** | ● | — | — | ✅ Live `1D`–`All` equity/PnL curves, margin health & 1-click close |
 | **`/trading-journal` Paginated Phoenix V2 Sync + TWAP Closed-Trade Aggregation** | ● | — | — | ✅ Live cursor pagination (`<= 5,000` fills) + Rust WASM KPIs |
 | **`/targets-spot`, `/stonks` & 5 Rust WASM Risk Calculators** | ● | — | — | ✅ Live (`Tokens.xyz` + `DexScreener` + `targetsfi-wasm` parity across all 5 calculators) |
@@ -202,12 +202,9 @@ targetsfi-beta/
 ├── tests/
 │   ├── agent-attestation.test.mjs  # I-9 Official SAS PDA derivation, Borsh round-trip & live Devnet sim
 │   ├── api-hardening.test.mjs      # Strict origin, HMAC session, rate-limit, batch SQL & 1,000-user singleflight proof
-│   ├── router-properties.test.mjs  # P1–P8 property-based fuzz & $1 micro-margin tests (800+ trials)
+│   ├── router-properties.test.mjs  # P1–P9 property-based fuzz, $1 micro-margin & atomic Close All tests (1,000+ trials)
 │   ├── summit-invariants.test.mjs  # /api/rpc allowlist, 365d window bounds, webhook & dist/ anti-leak scan
 │   └── targetsfi.test.mjs          # Core router, proxy, and service integration tests
-├── AUDIT_REPORT.md             # Source-grounded trust-boundary security audit report
-├── PHOENIX_ROUTER_PROOFS.md    # Formal invariants (I-1..I-9) & resolved counterexamples
-├── SECURITY.md                 # Non-custodial & server-secret isolation policy
 └── public/llms.txt             # Machine-readable protocol specification for LLM agents
 ```
 

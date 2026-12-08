@@ -5,6 +5,7 @@ import {
   SelfTradeBehavior,
   Side,
   StopLossOrderKind,
+  buildCancelConditionalOrderIx,
   buildCreateConditionalOrdersAccountIx,
   buildPlaceMarketOrderIx,
   buildPlaceMultiLimitOrderV2Ix,
@@ -29,7 +30,9 @@ import {
   PHOENIX_FLIGHT_PROGRAM_ID,
   PUBLIC_FALLBACK_RPC_URL,
   calcUsdTickSize,
+  computeProtectiveCloseTicks,
   estimatePriorityFeeMicroLamports,
+  findActiveConditionalOrdersForMarket,
   getExchangeSnap,
   getLatestBlockhashWithFallback,
   maybeWrapWithFlight,
@@ -955,6 +958,60 @@ function kitInstructionToWeb3(ix) {
   })
 }
 
+async function resolveMainnetRpcBlockhash(externalConn = null) {
+  if (externalConn && typeof externalConn.getLatestBlockhash === 'function') {
+    try {
+      const bh = await externalConn.getLatestBlockhash('confirmed')
+      return {
+        conn: externalConn,
+        blockhash: bh.blockhash,
+        lastValidBlockHeight: bh.lastValidBlockHeight,
+        activeRpcUrl: externalConn.rpcEndpoint || MAINNET_RPC_URL,
+      }
+    } catch {
+      return getLatestBlockhashWithFallback(PUBLIC_FALLBACK_RPC_URL)
+    }
+  }
+  const url = typeof externalConn === 'string' && externalConn ? externalConn : MAINNET_RPC_URL
+  return getLatestBlockhashWithFallback(url)
+}
+
+async function collectConditionalCancelWeb3Ixs(conn, client, phoenixProgramId, cleanAuth, traderAccount, mktSnaps) {
+  if (!mktSnaps?.length) return []
+  try {
+    const condOrdersAddr = await client.pda.getConditionalOrdersAddress({ traderAccount })
+    const preloadedInfo = await conn.getAccountInfo(new PublicKey(condOrdersAddr), 'confirmed').catch(() => null)
+    if (!preloadedInfo?.data) return []
+    const seenIndices = new Set()
+    const out = []
+    for (const mktSnap of mktSnaps) {
+      if (!mktSnap) continue
+      const activeConds = await findActiveConditionalOrdersForMarket(conn, condOrdersAddr, mktSnap, preloadedInfo)
+      for (const entry of activeConds) {
+        if (seenIndices.has(entry.index)) continue
+        seenIndices.add(entry.index)
+        out.push(
+          kitInstructionToWeb3(
+            buildCancelConditionalOrderIx({
+              programAddress: phoenixProgramId,
+              traderWallet: cleanAuth,
+              traderAccount,
+              orderbook: mktSnap.marketPubkey,
+              traderConditionalOrders: condOrdersAddr,
+              conditionalOrderIndex: entry.index,
+              disableFirst: true,
+              disableSecond: true,
+            }),
+          ),
+        )
+      }
+    }
+    return out
+  } catch {
+    return []
+  }
+}
+
 export async function compileAtomicPairInstructions({
   authorityAddress,
   marketA,
@@ -998,11 +1055,36 @@ export async function compileAtomicPairInstructions({
   let kitIxs = []
 
   if (action === 'close') {
+    const symA = snapA.symbol || marketA.symbol
+    const symB = snapB.symbol || marketB.symbol
+    const [freshObA, freshObB] = await Promise.allSettled([
+      Promise.race([
+        getCachedOrderbook(client, symA),
+        new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 1500)),
+      ]),
+      Promise.race([
+        getCachedOrderbook(client, symB),
+        new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 1500)),
+      ]),
+    ])
+    const usdTickA = calcUsdTickSize(snapA.tickSize ?? marketA.rawTickSize ?? 100, snapA.baseLotsDecimals ?? marketA.baseLotsDecimals ?? 2)
+    const usdTickB = calcUsdTickSize(snapB.tickSize ?? marketB.rawTickSize ?? 100, snapB.baseLotsDecimals ?? marketB.baseLotsDecimals ?? 2)
+    const liveBidA = freshObA.status === 'fulfilled'
+      ? Number(freshObA.value?.bids?.[0]?.price ?? freshObA.value?.bids?.[0]?.[0] ?? 0)
+      : 0
+    const liveAskB = freshObB.status === 'fulfilled'
+      ? Number(freshObB.value?.asks?.[0]?.price ?? freshObB.value?.asks?.[0]?.[0] ?? 0)
+      : 0
+    const refPxA = liveBidA > 0 ? liveBidA : (Number(marketA?.markPrice) > 0 ? Number(marketA.markPrice) : 0)
+    const refPxB = liveAskB > 0 ? liveAskB : (Number(marketB?.markPrice) > 0 ? Number(marketB.markPrice) : 0)
+    const closeTicksA = computeProtectiveCloseTicks(true, refPxA, usdTickA, 150n)
+    const closeTicksB = computeProtectiveCloseTicks(false, refPxB, usdTickB, 150n)
+
     const closeIocA = buildPlaceMarketOrderIx({
       ...sharedBaseA,
       orderPacket: {
         side: Side.Ask,
-        priceInTicks: null,
+        priceInTicks: closeTicksA,
         numBaseLots: BigInt(plan.legA.baseLots),
         numQuoteLots: null,
         minBaseLotsToFill: 0n,
@@ -1019,7 +1101,7 @@ export async function compileAtomicPairInstructions({
       ...sharedBaseB,
       orderPacket: {
         side: Side.Bid,
-        priceInTicks: null,
+        priceInTicks: closeTicksB,
         numBaseLots: BigInt(plan.legB.baseLots),
         numQuoteLots: null,
         minBaseLotsToFill: 0n,
@@ -1190,6 +1272,9 @@ export async function compileAtomicPairInstructions({
 
   return {
     traderAccount,
+    snap,
+    snapA,
+    snapB,
     web3Ixs,
     phoenixIxCount: web3Ixs.length,
     staticAccountsCount: probeMsg.staticAccountKeys.length,
@@ -1216,16 +1301,14 @@ export async function buildAtomicPairMainnetTx({
     action,
   })
 
-  const { conn, blockhash, lastValidBlockHeight, activeRpcUrl } = externalConn
-    ? await externalConn
-        .getLatestBlockhash('confirmed')
-        .then((bh) => ({ conn: externalConn, ...bh, activeRpcUrl: MAINNET_RPC_URL }))
-        .catch(() => getLatestBlockhashWithFallback(PUBLIC_FALLBACK_RPC_URL))
-    : await getLatestBlockhashWithFallback(MAINNET_RPC_URL)
+  const { conn, blockhash, lastValidBlockHeight, activeRpcUrl } = await resolveMainnetRpcBlockhash(externalConn)
+  const client = getPhoenixClient()
+  const snap = compiled.snap || cachedExchangeSnapshot
+  const phoenixProgramId = resolvePhoenixProgramId(snap, client)
 
   const extraPreIxs = []
+  let condCancelIxs = []
   if (action === 'open' && plan.executionStyle === 'fok') {
-    const client = getPhoenixClient()
     const condOrdersAddr = await client.pda.getConditionalOrdersAddress({ traderAccount: compiled.traderAccount })
     const condInfo = await conn.getAccountInfo(new PublicKey(condOrdersAddr)).catch(() => null)
     if (!condInfo) {
@@ -1241,32 +1324,48 @@ export async function buildAtomicPairMainnetTx({
         )
       )
     }
+  } else if (action === 'close') {
+    condCancelIxs = await collectConditionalCancelWeb3Ixs(
+      conn,
+      client,
+      phoenixProgramId,
+      payer.toBase58(),
+      compiled.traderAccount,
+      [compiled.snapA, compiled.snapB],
+    )
   }
 
   const priorityFeeMicroLamports = await estimatePriorityFeeMicroLamports(conn)
 
-  const compileWithBudget = (units, lookupTables = []) => {
+  const compileWithBudget = (units, bh, lookupTables = [], includeCondCancels = true) => {
+    const postIxs = includeCondCancels ? condCancelIxs : []
     const msg = new TransactionMessage({
       payerKey: payer,
-      recentBlockhash: blockhash,
+      recentBlockhash: bh,
       instructions: [
         ComputeBudgetProgram.setComputeUnitLimit({ units }),
         ComputeBudgetProgram.setComputeUnitPrice({ microLamports: priorityFeeMicroLamports }),
         ...extraPreIxs,
         ...compiled.web3Ixs,
+        ...postIxs,
       ],
     }).compileToV0Message(lookupTables)
     const vtx = new VersionedTransaction(msg)
     return { tx: vtx, wireBytes: vtx.serialize().byteLength }
   }
 
+  let includeCondCancels = condCancelIxs.length > 0
   let lookupTables = []
-  let probe = compileWithBudget(1_400_000, lookupTables)
+  let probe = compileWithBudget(1_400_000, blockhash, lookupTables, includeCondCancels)
   if (probe.wireBytes >= 1050) {
-    lookupTables = await resolvePhoenixLookupTables(conn, cachedExchangeSnapshot)
+    lookupTables = await resolvePhoenixLookupTables(conn, snap)
     if (lookupTables.length > 0) {
-      probe = compileWithBudget(1_400_000, lookupTables)
+      probe = compileWithBudget(1_400_000, blockhash, lookupTables, includeCondCancels)
     }
+  }
+  if (probe.wireBytes > 1232 && includeCondCancels) {
+    includeCondCancels = false
+    probe = compileWithBudget(1_400_000, blockhash, lookupTables, false)
   }
   if (probe.wireBytes > 1232) {
     throw new Error(`Transaction exceeds Solana 1232-byte MTU (${probe.wireBytes} bytes)`)
@@ -1277,19 +1376,24 @@ export async function buildAtomicPairMainnetTx({
   const computeUnits = sim.ok && cuConsumed > 0
     ? Math.min(1_400_000, Math.max(250_000, Math.ceil(cuConsumed * 1.25)))
     : 550_000
-  const finalBuilt = compileWithBudget(computeUnits, lookupTables)
+  const freshBh = await conn.getLatestBlockhash('confirmed').catch(() => null)
+  const finalBlockhash = freshBh?.blockhash || blockhash
+  const finalLastValidBlockHeight = freshBh?.lastValidBlockHeight ?? lastValidBlockHeight
+  const finalBuilt = compileWithBudget(computeUnits, finalBlockhash, lookupTables, includeCondCancels)
   compiled.wireBytesLength = finalBuilt.wireBytes
 
   return {
     transaction: finalBuilt.tx,
-    blockhash,
-    lastValidBlockHeight,
+    blockhash: finalBlockhash,
+    lastValidBlockHeight: finalLastValidBlockHeight,
     activeRpcUrl,
     computeUnits,
     priorityFeeMicroLamports,
     altUsed: lookupTables.length > 0,
+    conditionalCancelledCount: includeCondCancels ? condCancelIxs.length : 0,
+    conditionalCancelDeferred: !includeCondCancels && condCancelIxs.length > 0,
     simulation: sim,
-    phoenixProgramId: resolvePhoenixProgramId(cachedExchangeSnapshot, getPhoenixClient()),
+    phoenixProgramId,
     flightProgramId: PHOENIX_FLIGHT_PROGRAM_ID,
     compiled,
   }
@@ -2326,18 +2430,13 @@ export async function buildDeltaRebalanceTx({ account, openPositions = [], marke
   })
   const wrappedIx = await maybeWrapWithFlight(rawIx, payer.toBase58(), client, snap)
 
-  const { conn, blockhash, lastValidBlockHeight, activeRpcUrl } = externalConn
-    ? await externalConn
-        .getLatestBlockhash('confirmed')
-        .then((bh) => ({ conn: externalConn, ...bh, activeRpcUrl: MAINNET_RPC_URL }))
-        .catch(() => getLatestBlockhashWithFallback(PUBLIC_FALLBACK_RPC_URL))
-    : await getLatestBlockhashWithFallback(MAINNET_RPC_URL)
+  const { conn, blockhash, lastValidBlockHeight, activeRpcUrl } = await resolveMainnetRpcBlockhash(externalConn)
   const priorityFeeMicroLamports = await estimatePriorityFeeMicroLamports(conn)
-  const buildTx = (units) =>
+  const buildTx = (units, bh) =>
     new VersionedTransaction(
       new TransactionMessage({
         payerKey: payer,
-        recentBlockhash: blockhash,
+        recentBlockhash: bh,
         instructions: [
           ComputeBudgetProgram.setComputeUnitLimit({ units }),
           ComputeBudgetProgram.setComputeUnitPrice({ microLamports: priorityFeeMicroLamports }),
@@ -2346,17 +2445,20 @@ export async function buildDeltaRebalanceTx({ account, openPositions = [], marke
       }).compileToV0Message(),
     )
 
-  const probeTx = buildTx(400_000)
+  const probeTx = buildTx(400_000, blockhash)
   const sim = await simulateMainnetTransaction(probeTx, conn).catch(() => ({ ok: false, unitsConsumed: 0 }))
   const cuConsumed = Number(sim.unitsConsumed || 0)
   const computeUnits = sim.ok && cuConsumed > 0
     ? Math.min(1_000_000, Math.max(180_000, Math.ceil(cuConsumed * 1.25)))
     : 280_000
+  const freshBh = await conn.getLatestBlockhash('confirmed').catch(() => null)
+  const finalBlockhash = freshBh?.blockhash || blockhash
+  const finalLastValidBlockHeight = freshBh?.lastValidBlockHeight ?? lastValidBlockHeight
 
   return {
-    transaction: buildTx(computeUnits),
-    blockhash,
-    lastValidBlockHeight,
+    transaction: buildTx(computeUnits, finalBlockhash),
+    blockhash: finalBlockhash,
+    lastValidBlockHeight: finalLastValidBlockHeight,
     activeRpcUrl,
     computeUnits,
     priorityFeeMicroLamports,
@@ -2367,7 +2469,7 @@ export async function buildDeltaRebalanceTx({ account, openPositions = [], marke
   }
 }
 
-/** Builds 1-click atomic ReduceOnly IOC tx closing all active Phoenix positions. */
+/** Builds 1-click atomic ReduceOnly IOC tx closing all active Phoenix positions (plus active SL/OCO triggers within MTU). */
 export async function buildAtomicCloseAllTx({ account, openPositions = [], connection: externalConn = null }) {
   const payer = new PublicKey(String(account || '').trim())
   const active = (openPositions || []).filter((p) => Number(p?.size || 0) > 1e-9)
@@ -2376,6 +2478,7 @@ export async function buildAtomicCloseAllTx({ account, openPositions = [], conne
   const client = getPhoenixClient()
   const snap = await getExchangeSnap(client)
   cachedExchangeSnapshot = snap
+  const phoenixProgramId = resolvePhoenixProgramId(snap, client)
 
   const traderAccount = await client.pda.getTraderAddress({
     authority: payer.toBase58(),
@@ -2385,15 +2488,20 @@ export async function buildAtomicCloseAllTx({ account, openPositions = [], conne
 
   const nowBig = BigInt(Date.now())
   const wrappedIxs = []
+  const closedMktBySymbol = new Map()
   for (let i = 0; i < active.length; i++) {
     const pos = active[i]
     const sym = String(pos.symbol || '').toUpperCase()
     const mktSnap = snap.markets.find((m) => String(m.symbol || '').toUpperCase() === sym)
     if (!mktSnap) throw new Error(`Market ${pos.symbol} not found on Phoenix`)
+    closedMktBySymbol.set(sym, mktSnap)
 
     const lotDec = Number(mktSnap.baseLotsDecimals ?? 2)
+    const usdTick = calcUsdTickSize(mktSnap.tickSize, lotDec)
     const baseLots = BigInt(Math.max(1, Math.round(Number(pos.size) * Math.pow(10, lotDec))))
     const isLong = String(pos.side || '').toUpperCase() === 'LONG'
+    const refMarkPx = Number(pos.markPrice ?? pos.markPx ?? 0)
+    const limitTicks = computeProtectiveCloseTicks(isLong, refMarkPx, usdTick, 150n)
 
     const rawIx = buildPlaceMarketOrderIx({
       trader: payer.toBase58(),
@@ -2405,7 +2513,7 @@ export async function buildAtomicCloseAllTx({ account, openPositions = [], conne
       globalTraderIndex: snap.exchange.globalTraderIndex,
       orderPacket: {
         side: isLong ? Side.Ask : Side.Bid,
-        priceInTicks: null,
+        priceInTicks: limitTicks,
         numBaseLots: baseLots,
         numQuoteLots: null,
         minBaseLotsToFill: 0n,
@@ -2422,33 +2530,47 @@ export async function buildAtomicCloseAllTx({ account, openPositions = [], conne
   }
 
   const web3Ixs = wrappedIxs.map(kitInstructionToWeb3)
-  const conn = externalConn || new Connection(MAINNET_RPC_URL, 'confirmed')
-  const [{ blockhash, lastValidBlockHeight, activeRpcUrl }, priorityFeeMicroLamports] = await Promise.all([
-    getLatestBlockhashWithFallback(conn),
+  const { conn, blockhash, lastValidBlockHeight, activeRpcUrl } = await resolveMainnetRpcBlockhash(externalConn)
+  const [priorityFeeMicroLamports, condCancelIxs] = await Promise.all([
     estimatePriorityFeeMicroLamports(conn),
+    collectConditionalCancelWeb3Ixs(
+      conn,
+      client,
+      phoenixProgramId,
+      payer.toBase58(),
+      traderAccount,
+      Array.from(closedMktBySymbol.values()),
+    ),
   ])
 
-  const compileWithBudget = (units, lookupTables = []) => {
+  const compileWithBudget = (units, bh, lookupTables = [], includeCondCancels = true) => {
+    const postIxs = includeCondCancels ? condCancelIxs : []
     const msg = new TransactionMessage({
       payerKey: payer,
-      recentBlockhash: blockhash,
+      recentBlockhash: bh,
       instructions: [
         ComputeBudgetProgram.setComputeUnitLimit({ units }),
         ComputeBudgetProgram.setComputeUnitPrice({ microLamports: priorityFeeMicroLamports }),
         ...web3Ixs,
+        ...postIxs,
       ],
     }).compileToV0Message(lookupTables)
     const vtx = new VersionedTransaction(msg)
     return { tx: vtx, wireBytes: vtx.serialize().byteLength }
   }
 
+  let includeCondCancels = condCancelIxs.length > 0
   let lookupTables = []
-  let probe = compileWithBudget(1_000_000, lookupTables)
+  let probe = compileWithBudget(1_000_000, blockhash, lookupTables, includeCondCancels)
   if (probe.wireBytes >= 1050) {
     lookupTables = await resolvePhoenixLookupTables(conn, snap)
     if (lookupTables.length > 0) {
-      probe = compileWithBudget(1_000_000, lookupTables)
+      probe = compileWithBudget(1_000_000, blockhash, lookupTables, includeCondCancels)
     }
+  }
+  if (probe.wireBytes > 1232 && includeCondCancels) {
+    includeCondCancels = false
+    probe = compileWithBudget(1_000_000, blockhash, lookupTables, false)
   }
   if (probe.wireBytes > 1232) {
     throw new Error(`Close-all transaction exceeds Solana 1232-byte MTU (${probe.wireBytes} bytes)`)
@@ -2458,20 +2580,26 @@ export async function buildAtomicCloseAllTx({ account, openPositions = [], conne
   const cuConsumed = Number(sim.unitsConsumed || 0)
   const computeUnits = sim.ok && cuConsumed > 0
     ? Math.min(1_200_000, Math.max(220_000, Math.ceil(cuConsumed * 1.25)))
-    : Math.min(1_200_000, 250_000 * active.length)
-  const finalBuilt = compileWithBudget(computeUnits, lookupTables)
+    : Math.min(1_200_000, 250_000 * active.length + (includeCondCancels ? 60_000 * condCancelIxs.length : 0))
+  const freshBh = await conn.getLatestBlockhash('confirmed').catch(() => null)
+  const finalBlockhash = freshBh?.blockhash || blockhash
+  const finalLastValidBlockHeight = freshBh?.lastValidBlockHeight ?? lastValidBlockHeight
+  const finalBuilt = compileWithBudget(computeUnits, finalBlockhash, lookupTables, includeCondCancels)
 
   return {
     transaction: finalBuilt.tx,
     wireBytesLength: finalBuilt.wireBytes,
     closedCount: active.length,
-    blockhash,
-    lastValidBlockHeight,
+    conditionalCancelledCount: includeCondCancels ? condCancelIxs.length : 0,
+    conditionalCancelDeferred: !includeCondCancels && condCancelIxs.length > 0,
+    blockhash: finalBlockhash,
+    lastValidBlockHeight: finalLastValidBlockHeight,
     activeRpcUrl,
     computeUnits,
     priorityFeeMicroLamports,
+    altUsed: lookupTables.length > 0,
     simulation: sim,
-    phoenixProgramId: resolvePhoenixProgramId(snap, client),
+    phoenixProgramId,
     flightProgramId: PHOENIX_FLIGHT_PROGRAM_ID,
   }
 }

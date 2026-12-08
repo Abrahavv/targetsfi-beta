@@ -1935,6 +1935,7 @@ export async function buildSingleReduceOnlyCloseTx({
   symbol,
   side,
   sizeUnits,
+  markPriceUsd = 0,
   baseLotsDecimals = 2,
   subaccountIndex = 0,
   assumeBuilderRegistered = false,
@@ -1955,6 +1956,9 @@ export async function buildSingleReduceOnlyCloseTx({
     subaccountIndex,
   })
   const decimals = Number(mktSnap.baseLotsDecimals ?? baseLotsDecimals)
+  const usdTick = calcUsdTickSize(mktSnap.tickSize, decimals)
+  const isLong = String(side || '').toUpperCase() === 'LONG'
+  const limitTicks = computeProtectiveCloseTicks(isLong, markPriceUsd, usdTick, 150n)
   const lots = BigInt(Math.max(1, Math.round(Math.abs(sizeUnits) * Math.pow(10, decimals))))
   const closeIx = buildPlaceMarketOrderIx({
     trader: cleanAuth,
@@ -1965,8 +1969,8 @@ export async function buildSingleReduceOnlyCloseTx({
     activeTraderBuffer: snap.exchange.activeTraderBuffer,
     globalTraderIndex: snap.exchange.globalTraderIndex,
     orderPacket: {
-      side: side === 'LONG' ? Side.Ask : Side.Bid,
-      priceInTicks: null,
+      side: isLong ? Side.Ask : Side.Bid,
+      priceInTicks: limitTicks,
       numBaseLots: lots,
       numQuoteLots: null,
       minBaseLotsToFill: 0n,
@@ -2006,8 +2010,24 @@ export async function buildSingleReduceOnlyCloseTx({
   }
 }
 
-async function findActiveConditionalOrdersForMarket(conn, condOrdersAddr, mktSnap) {
-  const info = await conn.getAccountInfo(new PublicKey(condOrdersAddr), 'confirmed').catch(() => null)
+export function computeProtectiveCloseTicks(isClosingLong, refPriceUsd, usdTickSize, maxSlippageBps = 150n) {
+  const px = Number(refPriceUsd)
+  const tick = Number(usdTickSize)
+  if (!Number.isFinite(px) || px <= 0 || !Number.isFinite(tick) || tick <= 0) return null
+  const refTicks = BigInt(Math.max(1, Math.round(px / tick)))
+  const bps = BigInt(maxSlippageBps)
+  if (isClosingLong) {
+    const floorTicks = (refTicks * (10_000n - bps)) / 10_000n
+    return floorTicks > 0n ? floorTicks : 1n
+  }
+  const ceilTicks = (refTicks * (10_000n + bps) + 9_999n) / 10_000n
+  return ceilTicks > 0n ? ceilTicks : 1n
+}
+
+export async function findActiveConditionalOrdersForMarket(conn, condOrdersAddr, mktSnap, preloadedInfo = undefined) {
+  const info = preloadedInfo !== undefined
+    ? preloadedInfo
+    : await conn.getAccountInfo(new PublicKey(condOrdersAddr), 'confirmed').catch(() => null)
   if (!info?.data) return []
   try {
     const decoded = decodeConditionalOrderCollection(new Uint8Array(info.data))
